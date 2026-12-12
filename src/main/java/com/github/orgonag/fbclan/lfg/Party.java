@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
 import lombok.Builder;
 import lombok.Value;
 
@@ -18,7 +19,7 @@ import lombok.Value;
  * plus accepted applicants.
  */
 @Value
-@Builder(toBuilder = true)
+@Builder
 public class Party
 {
     public static final int MAX_DESCRIPTION = 120;
@@ -164,33 +165,17 @@ public class Party
 
     public List<Applicant> accepted()
     {
-        List<Applicant> out = new ArrayList<>();
-        for (Applicant a : applicants)
-        {
-            if (a.isAccepted())
-            {
-                out.add(a);
-            }
-        }
-        return out;
+        return applicants.stream().filter(Applicant::isAccepted).collect(Collectors.toList());
     }
 
     public List<Applicant> pending()
     {
-        List<Applicant> out = new ArrayList<>();
-        for (Applicant a : applicants)
-        {
-            if (a.isPending())
-            {
-                out.add(a);
-            }
-        }
-        return out;
+        return applicants.stream().filter(Applicant::isPending).collect(Collectors.toList());
     }
 
     public int memberCount()
     {
-        return 1 + accepted().size();
+        return 1 + (int) applicants.stream().filter(Applicant::isAccepted).count();
     }
 
     public boolean isFull()

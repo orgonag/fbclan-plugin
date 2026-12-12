@@ -40,7 +40,6 @@ import net.runelite.client.game.ItemManager;
 public class PartiesTab extends Tab
 {
     private static final Color OFFLINE = new Color(0xBF3F3F);
-    // Scheduled posts a host may keep at once (the server enforces it too).
     private static final long ERROR_SHOWN_MS = 30_000;
 
     private final Clan clan;
@@ -53,7 +52,6 @@ public class PartiesTab extends Tab
     private HostWizard wizard;
     private String actionError;
     private long actionErrorAt;
-    private String applyingId;
     private Object filter;
     // Off by default: full parties stay visible (a full scheduled one until it starts).
     private boolean hideFull = false;
@@ -75,13 +73,7 @@ public class PartiesTab extends Tab
         this.api = api;
         this.killcounts = killcounts;
         this.items = items;
-        applyForm = new ApplyForm(clan, config, killcounts, board, api, this::render, message -> {
-            if (message == null) applyingId = null;
-            setActionError(message);
-        }, () -> {
-            applyingId = null;
-            setActionError(null);
-        });
+        applyForm = new ApplyForm(clan, config, killcounts, board, api, this::render, this::setActionError);
         addMember = new AddMemberForm(board, api, this::setActionError);
         formedCard = new FormedCard(items, board, api, this::run);
 
@@ -120,7 +112,6 @@ public class PartiesTab extends Tab
     // half-filled form); closeWizard() handles logout and shutdown.
     public void reset()
     {
-        applyingId = null;
         applyForm.reset();
         addMember.reset();
         actionError = null;
@@ -149,28 +140,24 @@ public class PartiesTab extends Tab
             // save the wrong thing; start over for this one.
             wizard.close();
         }
-        wizard = new HostWizard(SwingUtilities.getWindowAncestor(this), killcounts, target, limits(target),
+        wizard = new HostWizard(SwingUtilities.getWindowAncestor(this), killcounts, target, limits(board.mine(), id),
             p -> partyCard(p, false), this::submit);
         wizard.setBusy(board.isBusy());
         wizard.setWorld(board.world());
     }
 
     // Which start-time choices are open, not counting the post being edited.
-    private WhenPicker.Limits limits(Party editing)
+    static WhenPicker.Limits limits(List<Party> mine, String editingId)
     {
-        Party asap = board.mineAsap();
-        boolean asapTaken = asap != null && (editing == null || !asap.getId().equals(editing.getId()));
-        int scheduled = board.mineScheduled() - (editing != null && editing.isScheduled() ? 1 : 0);
-        return new WhenPicker.Limits(asapTaken, scheduled >= Party.MAX_SCHEDULED);
-    }
-
-    private Party find(String id)
-    {
-        for (Party p : board.parties())
+        boolean asapTaken = false;
+        int scheduled = 0;
+        for (Party p : mine)
         {
-            if (p.getId().equals(id)) return p;
+            if (p.getId().equals(editingId)) continue;
+            if (p.isScheduled()) scheduled++;
+            else asapTaken = true;
         }
-        return null;
+        return new WhenPicker.Limits(asapTaken, scheduled >= Party.MAX_SCHEDULED);
     }
 
     // From the wizard's Post/Save. Result: null closes it, else the error shows in it.
@@ -184,14 +171,13 @@ public class PartiesTab extends Tab
         }
         try
         {
-            Party draft = w.build(rsn, board.world());
-            Party existing = w.editingId() == null ? null : find(w.editingId());
-            if (w.editingId() != null && existing == null)
+            Party party = w.build(rsn, board.world());
+            if (party.getId() != null && board.parties().stream().noneMatch(p ->
+                p.getId().equals(party.getId()) && p.getVersion() == party.getVersion()))
             {
-                w.showError("This post is no longer listed. Close this and host a new one.");
+                w.showError("This post changed or closed. Check the board and reopen it before editing.");
                 return;
             }
-            Party party = existing == null ? draft : draft.toBuilder().id(existing.getId()).version(existing.getVersion()).build();
             board.run(s -> api.save(s, party), "Couldn't save your party. Refresh and try again.", message -> SwingUtilities.invokeLater(() -> {
                 if (message == null) w.close();
                 else w.showError(message);
@@ -217,7 +203,8 @@ public class PartiesTab extends Tab
         showError(actionError != null ? actionError : board.refreshError());
         note.setText(board.online().isEmpty() ? "" : board.online().size() + " in clan chat");
         // Host stays available until both the ASAP slot and all scheduled slots are used.
-        boolean full = board.mineAsap() != null && board.mineScheduled() >= Party.MAX_SCHEDULED;
+        WhenPicker.Limits slots = limits(mine, null);
+        boolean full = slots.asapTaken && slots.laterFull;
         hostButton.setEnabled(!board.isBusy() && clan.canUpload() && config.enableLfg() && !full);
         hostButton.setToolTipText(full ? "Post limit reached (1 ASAP + " + Party.MAX_SCHEDULED + " scheduled)" : null);
         if (wizard != null && wizard.isOpen())
@@ -314,21 +301,9 @@ public class PartiesTab extends Tab
                 () -> run(s -> board.leave(s, p.getId()), "Couldn't withdraw — try again."));
             card.add(Theme.row(null, Theme.bold(state, mine.isAccepted() ? Theme.GREEN : Theme.SUB), leave));
         }
-        else if (p.getId().equals(applyingId))
-        {
-            card.add(applyForm.view(p));
-        }
         else
         {
-            Btn apply = Theme.button("Apply", Btn.Kind.PRIMARY, () -> {
-                applyingId = p.getId();
-                render();
-            });
-            if (rsn == null) apply.setEnabled(false);
-            else if (p.seatFor(rsn) != null) LfgUi.disable(apply, "Host added your name");
-            else if (p.isFull()) LfgUi.disable(apply, "Full");
-            else if (p.getActivity().hasRoles() && p.openRoles().isEmpty()) LfgUi.disable(apply, "No open roles");
-            card.add(apply);
+            card.add(applyForm.view(p));
         }
         return card;
     }

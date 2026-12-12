@@ -7,8 +7,10 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import lombok.Value;
@@ -31,6 +33,17 @@ public class Dashboard
         double value;
     }
 
+    public static final String XP = "gains_overall_week";
+    public static final String EHB = "gains_ehb_week";
+    public static final String COLLECTIONS = "collections_logged";
+
+    @Value
+    public static class Feed
+    {
+        List<Named> entries;
+        String updatedAt;
+    }
+
     @Value
     public static class CaEntry
     {
@@ -51,10 +64,7 @@ public class Dashboard
 
     private volatile List<CaEntry> caBoard = Collections.emptyList();
     private volatile GpWeek gpWeek = new GpWeek(0, 0, Collections.emptyList());
-    private volatile List<Named> xpWeek;   // null until the WOM cache is read
-    private volatile List<Named> ehbWeek;
-    private volatile List<Named> clBoard;
-    private volatile String womSyncedAt = "";
+    private volatile Map<String, Feed> feeds = Collections.emptyMap();
 
     @Inject
     public Dashboard(Supabase db)
@@ -62,9 +72,9 @@ public class Dashboard
         this.db = db;
     }
 
-    public List<Named> clBoard()
+    public Feed feed(String metric)
     {
-        return clBoard;
+        return feeds.get(metric);
     }
 
     public List<CaEntry> caBoard()
@@ -77,21 +87,6 @@ public class Dashboard
         return gpWeek;
     }
 
-    public List<Named> xpWeek()
-    {
-        return xpWeek;
-    }
-
-    public List<Named> ehbWeek()
-    {
-        return ehbWeek;
-    }
-
-    public String womSyncedAt()
-    {
-        return womSyncedAt;
-    }
-
     // Executor. Each source fails soft independently, keeping its
     // previous value; an empty result is real and clears it.
     public boolean refresh()
@@ -102,79 +97,57 @@ public class Dashboard
             List<CaEntry> out = new ArrayList<>();
             for (JsonElement el : ca)
             {
+                if (!el.isJsonObject()) continue;
                 JsonObject r = el.getAsJsonObject();
-                if (!Supabase.str(r, "rsn").isEmpty() && Supabase.has(r, "ca_points"))
+                String rsn = Supabase.str(r, "rsn");
+                if (!rsn.isEmpty() && Supabase.has(r, "ca_points"))
                 {
-                    out.add(new CaEntry(Supabase.str(r, "rsn"), Supabase.intOr(r,"ca_points",0), Supabase.str(r, "tier")));
+                    out.add(new CaEntry(rsn, Supabase.intOr(r, "ca_points", 0), Supabase.str(r, "tier")));
                 }
             }
             caBoard = Collections.unmodifiableList(out);
         }
-        JsonArray total = db.getOrNull("gp_week_total", "select=total_gp,drop_count");
-        JsonArray top = db.getOrNull("gp_week_top", "select=rsn,gp&order=gp.desc,rsn.asc");
-        if (total != null && top != null)
+        JsonArray total = db.getOrNull("gp_week_total", "select=total_gp,drop_count&limit=1");
+        if (total != null && total.size() > 0 && !total.get(0).isJsonObject()) total = null;
+        JsonArray top = total == null ? null : db.getOrNull("gp_week_top", "select=rsn,gp&order=gp.desc,rsn.asc");
+        if (top != null)
         {
             JsonObject t = total.size() > 0 ? total.get(0).getAsJsonObject() : new JsonObject();
             List<Named> names = new ArrayList<>();
             for (JsonElement el : top)
             {
+                if (!el.isJsonObject()) continue;
                 JsonObject r = el.getAsJsonObject();
-                if (!Supabase.str(r, "rsn").isEmpty() && Supabase.has(r, "gp"))
-                {
-                    names.add(new Named(Supabase.str(r, "rsn"), Supabase.doubleOr(r,"gp",0)));
-                }
+                String rsn = Supabase.str(r, "rsn");
+                if (!rsn.isEmpty() && Supabase.has(r, "gp")) names.add(new Named(rsn, Supabase.doubleOr(r, "gp", 0)));
             }
             gpWeek = new GpWeek(Supabase.longOr(t, "total_gp", 0), Supabase.intOr(t, "drop_count", 0),
                 Collections.unmodifiableList(names));
         }
-        JsonArray wom = db.getOrNull("wom_cache", "select=metric,payload,updated_at");
-        if (wom != null)
-        {
-            applyWomCache(wom);
-        }
-        return ca != null && total != null && top != null && wom != null;
+        JsonArray wom = db.getOrNull("wom_cache", "select=metric,payload,updated_at&metric=in.("
+            + XP + "," + EHB + "," + COLLECTIONS + ")&limit=3");
+        if (wom != null) applyWomCache(wom);
+        return ca != null && top != null && wom != null;
     }
 
-    // Each row's payload is the (trimmed) WOM response array for one metric.
+    // Publish each metric's results and timestamp together. WOM refreshes can fail independently.
     private void applyWomCache(JsonArray rows)
     {
-        xpWeek = Collections.emptyList();
-        ehbWeek = Collections.emptyList();
-        clBoard = Collections.emptyList();
-        womSyncedAt = "";
-        String newest = "";
+        Map<String, Feed> next = new HashMap<>();
         for (JsonElement el : rows)
         {
             if (!el.isJsonObject()) continue;
             JsonObject row = el.getAsJsonObject();
             String metric = Supabase.str(row, "metric");
-            if (metric.isEmpty() || !Supabase.has(row, "payload") || !row.get("payload").isJsonArray())
-            {
-                continue;
-            }
-            String updated = Supabase.str(row, "updated_at");
-            if (updated.compareTo(newest) > 0)
-            {
-                newest = updated;
-            }
-            if ("gains_overall_week".equals(metric))
-            {
-                xpWeek = parseWom(row.getAsJsonArray("payload"), "gained", Integer.MAX_VALUE);
-            }
-            else if ("gains_ehb_week".equals(metric))
-            {
-                ehbWeek = parseWom(row.getAsJsonArray("payload"), "gained", Integer.MAX_VALUE);
-            }
-            else if ("collections_logged".equals(metric))
-            {
-                // Hiscore counts, already sorted by WOM; the board is a top 20.
-                clBoard = parseWom(row.getAsJsonArray("payload"), "score", 20);
-            }
+            boolean collections = COLLECTIONS.equals(metric);
+            if (!collections && !XP.equals(metric) && !EHB.equals(metric)) continue;
+            JsonElement payload = row.get("payload");
+            if (payload == null || !payload.isJsonArray()) continue;
+            List<Named> entries = parseWom(payload.getAsJsonArray(), collections ? "score" : "gained",
+                collections ? 20 : Integer.MAX_VALUE);
+            next.put(metric, new Feed(entries, Supabase.str(row, "updated_at")));
         }
-        if (!newest.isEmpty())
-        {
-            womSyncedAt = newest;
-        }
+        feeds = next;
     }
 
     // Reads only player.displayName and data.<field> ("gained" for the weekly
@@ -234,7 +207,7 @@ public class Dashboard
         {
             return Long.toString(n / divisor);
         }
-        String s = String.format(Locale.ROOT, "%.1f", d);
+        String s = oneDecimal(d);
         return s.endsWith(".0") ? s.substring(0, s.length() - 2) : s;
     }
 }

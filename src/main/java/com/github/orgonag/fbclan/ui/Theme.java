@@ -86,18 +86,20 @@ final class Theme
 
     // ------------------------------------------------------------ threads
 
-    // Fetch on the executor, apply on the EDT. Never block the EDT on network.
-    static <T> void async(ScheduledExecutorService executor, Supplier<T> fetch, Consumer<T> apply, Consumer<String> error)
+    static final String REFRESH_FAILED = "Refresh failed. Previous data may be out of date.";
+
+    // Fetch on the executor. On the EDT, always deliver status, then apply successful results.
+    static <T> void async(ScheduledExecutorService executor, Supplier<T> fetch, Consumer<T> apply, Consumer<String> status)
     {
         executor.submit(() -> {
             try
             {
                 T result = fetch.get();
-                SwingUtilities.invokeLater(() -> { error.accept(null); apply.accept(result); });
+                SwingUtilities.invokeLater(() -> { status.accept(null); apply.accept(result); });
             }
             catch (RuntimeException e)
             {
-                SwingUtilities.invokeLater(() -> error.accept("Refresh failed. Previous data may be out of date."));
+                SwingUtilities.invokeLater(() -> status.accept(REFRESH_FAILED));
             }
         });
     }

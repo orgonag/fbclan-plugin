@@ -13,10 +13,10 @@ import java.awt.Graphics;
 import java.awt.Window;
 import java.text.ParseException;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -48,6 +48,7 @@ class HostWizard
     private static final List<String> RUN_TYPES = Arrays.asList("Normal", "Learner", "Teacher");
     private final Killcounts killcounts;
     private final String editingId;
+    private final long editingVersion;
     private final WhenPicker when;
     private final Function<Party, JComponent> preview;
     private final Consumer<HostWizard> onSubmit;
@@ -84,6 +85,7 @@ class HostWizard
     {
         this.killcounts = killcounts;
         this.editingId = editing == null ? null : editing.getId();
+        this.editingVersion = editing == null ? 0 : editing.getVersion();
         this.preview = preview;
         this.onSubmit = onSubmit;
         this.when = new WhenPicker(editing, limits);
@@ -183,7 +185,7 @@ class HostWizard
         when.summarize();
     }
 
-    // The party the form describes; id/created_at are server-owned.
+    // Save against the version that populated the form, even if the board has refreshed.
     Party build(String hostRsn, int world)
     {
         try
@@ -205,6 +207,8 @@ class HostWizard
         Map<Role, Integer> counts = new EnumMap<>(Role.class);
         coxCounts.forEach((r, s) -> counts.put(r, (Integer) s.getValue()));
         Party party = Party.builder()
+            .id(editingId)
+            .version(editingVersion)
             .hostRsn(hostRsn)
             .activity(activity)
             .hardMode(hard)
@@ -455,9 +459,10 @@ class HostWizard
     {
         Object previous = hostRoleBox.getSelectedItem();
         hostRoleBox.removeAllItems();
-        List<Role> roles = new ArrayList<>(activity == Activity.TOB ? distinct(Role.tobComposition(size, hard)) : Role.playable(activity, hard));
+        LinkedHashSet<Role> roles = new LinkedHashSet<>(activity == Activity.TOB
+            ? Role.tobComposition(size, hard) : Role.playable(activity, hard));
         Role any = Role.any(activity, hard);
-        if (!roles.contains(any)) roles.add(any);
+        roles.add(any);
         roles.forEach(hostRoleBox::addItem);
         hostRoleBox.setSelectedItem(roles.contains(previous) ? previous : any);
     }
@@ -483,16 +488,6 @@ class HostWizard
     private static JSpinner spinner(int value, int min, int max, int step)
     {
         return new JSpinner(new SpinnerNumberModel(Math.max(min, Math.min(max, value)), min, max, step));
-    }
-
-    private static List<Role> distinct(List<Role> roles)
-    {
-        List<Role> out = new ArrayList<>();
-        for (Role r : roles)
-        {
-            if (!out.contains(r)) out.add(r);
-        }
-        return out;
     }
 
     // Three segments, filled up to the current step, with their names.

@@ -1,43 +1,41 @@
 package com.github.orgonag.fbclan.core;
 
-import com.google.gson.*;
-import java.io.IOException;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
+import com.google.gson.JsonObject;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiFunction;
 import javax.inject.Inject;
 import javax.inject.Singleton;
-import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.*;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
-import okhttp3.*;
+import okhttp3.Authenticator;
+import okhttp3.CookieJar;
+import okhttp3.OkHttpClient;
 
 /** Session generations prevent old asynchronous verification from authorizing a new login. */
-@Slf4j
 @Singleton
 public class Clan
 {
-    public static final int WOM_GROUP_ID = 1055;
     public enum Status { VERIFYING, MEMBER, NOT_MEMBER, ERROR }
     public interface Listener { void onStatus(Status status); }
+    private static final EnumSet<WorldType> SPECIAL_WORLDS = EnumSet.of(
+        WorldType.SEASONAL, WorldType.DEADMAN, WorldType.TOURNAMENT_WORLD, WorldType.BETA_WORLD,
+        WorldType.QUEST_SPEEDRUNNING, WorldType.NOSAVE_MODE, WorldType.FRESH_START_WORLD, WorldType.PVP_ARENA);
     private final Client client;
     private final ClientThread clientThread;
     private final ScheduledExecutorService executor;
     private final OkHttpClient http;
     private final ConfigManager configManager;
-    private final AtomicLong generations = new AtomicLong();
     private volatile Session session = new Session(0, null, null, false);
     private volatile boolean enabled;
     private volatile Listener listener = s -> {};
-    private volatile Future<?> delayed;
-    private volatile Call verificationCall;
-    private volatile boolean verifying;
-    // This login already has a yes or no; only the panel's Retry asks
-    // again. (An error is left open, so the next area load tries once more.)
-    private volatile boolean resolved;
+    private Future<?> delayed;
+    private Future<?> renewal;
+    private transient Membership membership = new Membership();
+    private volatile long expiresMs;
+    private boolean checking;
 
     @Inject
     public Clan(Client client, ClientThread clientThread, ScheduledExecutorService executor,
@@ -46,118 +44,164 @@ public class Clan
         this.client = client;
         this.clientThread = clientThread;
         this.executor = executor;
-        this.http = http.newBuilder().callTimeout(20, TimeUnit.SECONDS).build();
+        this.http = http.newBuilder().callTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+            .authenticator(Authenticator.NONE).cookieJar(CookieJar.NO_COOKIES).cache(null).build();
         this.configManager = configManager;
     }
     public void setListener(Listener listener) { this.listener = listener; }
     public Session snapshot() { return session; }
     public boolean current(Session captured) {
-        return enabled && captured != null && captured.canUpload()
-            && captured.getGeneration() == session.getGeneration() && session.canUpload();
+        return enabled && captured != null && captured == session && captured.canUpload()
+            && System.currentTimeMillis() < expiresMs;
     }
+    // Commit a local sync marker without racing a login change. Never do network I/O here.
+    public synchronized void ifCurrent(Session captured, Runnable update)
+    {
+        if (current(captured)) update.run();
+    }
+
+    public ApiResult write(Session captured, String rpc, JsonObject args)
+    {
+        return submit(captured, (login, bearer) -> login.write(http, bearer, rpc, args.toString()));
+    }
+
+    public ApiResult screenshot(Session captured, String events, byte[] png)
+    {
+        return submit(captured, (login, bearer) -> login.screenshot(http, bearer, events, png));
+    }
+
+    /** Worker only. Capture one login and token together, then sign without holding the client lock. */
+    private ApiResult submit(Session captured, BiFunction<Membership, String, ApiResult> send)
+    {
+        Membership login;
+        String bearer;
+        synchronized (this)
+        {
+            if (!current(captured)) return new ApiResult(401, null, null);
+            login = membership;
+            bearer = login.token;
+        }
+        ApiResult result = send.apply(login, bearer);
+        if (result.getHttpStatus() == 401) clientThread.invokeLater(() -> rejected(captured, bearer));
+        return result;
+    }
+
+    private synchronized void rejected(Session captured, String bearer)
+    {
+        // A previous request can finish after a successful renewal. Never invalidate its replacement.
+        if (captured != session || checking || bearer != membership.token) return;
+        if (renewal != null) renewal.cancel(false);
+        complete(captured, Status.ERROR);
+    }
+
     public String rsn() { return session.getRsn(); }
-    public boolean isVerified() { return session.isVerified(); }
-    public boolean canUpload() { return enabled && session.canUpload(); }
+    public boolean isVerified() { return current(session); }
+    public boolean canUpload() { return current(session); }
     public synchronized void activate() { enabled = true; reset(); }
     public synchronized void deactivate() { enabled = false; reset(); listener = s -> {}; }
     public synchronized void reset()
     {
-        session = new Session(generations.incrementAndGet(), null, null, false);
-        verifying = false;
-        resolved = false;
-        Future<?> task = delayed;
-        if (task != null) task.cancel(false);
-        Call call = verificationCall;
-        if (call != null) call.cancel();
+        session = new Session(session.getGeneration() + 1, null, null, false);
+        if (delayed != null) delayed.cancel(false);
+        if (renewal != null) renewal.cancel(false);
+        membership.close();
+        membership = new Membership();
+        expiresMs = 0;
+        checking = false;
     }
-    public void verifyAfter(long delaySeconds)
+    public synchronized void verifyAfter(long delaySeconds)
     {
         long generation = session.getGeneration();
-        Future<?> old = delayed;
-        if (old != null) old.cancel(false);
-        delayed = executor.schedule(() -> clientThread.invokeLater(() -> {
-            if (!enabled || generation != session.getGeneration() || client.getGameState() == GameState.LOGIN_SCREEN) return;
-            if (client.getGameState() != GameState.LOGGED_IN || client.getLocalPlayer() == null
-                || client.getLocalPlayer().getName() == null || configManager.getRSProfileKey() == null)
-            {
-                verifyAfter(1);
-                return;
-            }
-            synchronized (this)
-            {
-                if (!enabled || generation != session.getGeneration()) return;
-                String name = client.getLocalPlayer().getName();
-                String profile = configManager.getRSProfileKey();
-                if (session.getRsn() != null && (!Names.same(session.getRsn(), name) || !profile.equals(session.getProfile()))) reset();
-                if (session.isVerified() || resolved) return;
-                session = new Session(session.getGeneration(), name, profile, false);
-                verify();
-            }
-        }), delaySeconds, TimeUnit.SECONDS);
+        if (delayed != null) delayed.cancel(false);
+        delayed = executor.schedule(() -> clientThread.invokeLater(() -> verifyLogin(generation)), delaySeconds, TimeUnit.SECONDS);
+    }
+    private synchronized void verifyLogin(long generation)
+    {
+        if (!enabled || generation != session.getGeneration()) return;
+        GameState state = client.getGameState();
+        if (state == GameState.LOGIN_SCREEN) return;
+        Player player = state == GameState.LOGGED_IN ? client.getLocalPlayer() : null;
+        String name = player == null ? null : player.getName();
+        String profile = name == null ? null : configManager.getRSProfileKey();
+        if (profile == null)
+        {
+            verifyAfter(1);
+            return;
+        }
+        if (session.getRsn() != null)
+        {
+            // A region load can fire LOGGED_IN again. Only Retry repeats a failed check.
+            if (Names.same(session.getRsn(), name) && profile.equals(session.getProfile())) return;
+            reset();
+        }
+        session = new Session(session.getGeneration(), name, profile, false);
+        verify(session);
     }
     public void verify()
     {
-        clientThread.invokeLater(() -> {
-            Session captured = session;
-            if (!enabled || captured.getRsn() == null || verifying) return;
-            verifying = true;
-            listener.onStatus(Status.VERIFYING);
-            executor.submit(() -> {
-                Status answer;
-                try { answer = inGroup(captured.getRsn()) ? Status.MEMBER : Status.NOT_MEMBER; }
-                catch (Exception e) { log.debug("Membership verification unavailable", e); answer = Status.ERROR; }
-                Status result = answer;
-                clientThread.invokeLater(() -> {
-                    synchronized (this)
-                    {
-                        if (!enabled || captured.getGeneration() != session.getGeneration()) return;
-                        verifying = false;
-                        resolved = result != Status.ERROR;
-                        session = new Session(captured.getGeneration(), captured.getRsn(), captured.getProfile(), result == Status.MEMBER);
-                        listener.onStatus(result);
-                    }
-                });
-            });
-        });
+        Session captured = session;
+        clientThread.invokeLater(() -> verify(captured));
     }
-    public boolean onStandardWorld()
+    private synchronized void verify(Session captured)
     {
-        EnumSet<WorldType> types = client.getWorldType();
-        return !types.contains(WorldType.SEASONAL)
-            && !types.contains(WorldType.DEADMAN)
-            && !types.contains(WorldType.TOURNAMENT_WORLD)
-            && !types.contains(WorldType.BETA_WORLD)
-            && !types.contains(WorldType.QUEST_SPEEDRUNNING)
-            && !types.contains(WorldType.NOSAVE_MODE)
-            && !types.contains(WorldType.FRESH_START_WORLD)
-            && !types.contains(WorldType.PVP_ARENA);
+        if (!enabled || captured != session || captured.getRsn() == null || captured.isVerified() || checking) return;
+        listener.onStatus(Status.VERIFYING);
+        check(captured);
     }
 
-    private boolean inGroup(String name) throws IOException
+    private synchronized void renew(Session captured)
     {
-        String url = "https://api.wiseoldman.net/v2/players/"
-            + URLEncoder.encode(name, StandardCharsets.UTF_8).replace("+", "%20") + "/groups?limit=50";
-        Request request = new Request.Builder().url(url).header("User-Agent", "FinalBoss-RuneLite-Plugin").build();
-        Call call = http.newCall(request);
-        verificationCall = call;
-        try (Response response = call.execute())
+        if (!enabled || captured != session || !captured.isVerified() || checking) return;
+        if (renewal != null) renewal.cancel(false);
+        if (System.currentTimeMillis() >= expiresMs) complete(captured, Status.ERROR);
+        else check(captured);
+    }
+
+    private void check(Session captured)
+    {
+        checking = true;
+        Membership login = membership;
+        executor.submit(() -> {
+            Status result = login.check(http, captured.getRsn(), captured.isVerified());
+            clientThread.invokeLater(() -> complete(captured, result));
+        });
+    }
+
+    private synchronized void complete(Session captured, Status result)
+    {
+        if (!enabled || captured != session) return;
+        checking = false;
+        long now = System.currentTimeMillis();
+        if (result == Status.MEMBER && membership.expiresMs > now)
         {
-            // Wise Old Man has never seen this name: not in any group.
-            if (response.code() == 404) return false;
-            if (!response.isSuccessful() || response.body() == null)
-            {
-                throw new IOException("WOM API returned " + response.code());
-            }
-            JsonArray groups = new JsonParser().parse(response.body().string()).getAsJsonArray();
-            for (JsonElement el : groups)
-            {
-                JsonObject group = el.getAsJsonObject().getAsJsonObject("group");
-                if (group != null && group.get("id").getAsInt() == WOM_GROUP_ID)
-                {
-                    return true;
-                }
-            }
-            return false;
+            expiresMs = membership.expiresMs;
+            // Keep the same snapshot on renewal so existing polls and uploads stay valid.
+            if (!captured.isVerified())
+                session = new Session(captured.getGeneration(), captured.getRsn(), captured.getProfile(), true);
+            scheduleRenewal(session, expiresMs - now - Membership.RENEW_EARLY_MS);
+            if (!captured.isVerified()) listener.onStatus(Status.MEMBER);
+            return;
         }
+        if (result == null && captured.isVerified() && now < expiresMs)
+        {
+            // Transient renewal failure. Never extend the last verified expiry locally.
+            scheduleRenewal(captured, Math.min(60_000L, expiresMs - now));
+            return;
+        }
+        membership.clearToken();
+        expiresMs = 0;
+        session = new Session(captured.getGeneration(), captured.getRsn(), captured.getProfile(), false);
+        listener.onStatus(result == Status.NOT_MEMBER ? Status.NOT_MEMBER : Status.ERROR);
+    }
+
+    private void scheduleRenewal(Session captured, long delayMs)
+    {
+        renewal = executor.schedule(() -> clientThread.invokeLater(() -> renew(captured)), delayMs, TimeUnit.MILLISECONDS);
+    }
+
+    public boolean onStandardWorld()
+    {
+        return Collections.disjoint(client.getWorldType(), SPECIAL_WORLDS);
     }
 }

@@ -3,11 +3,13 @@ package com.github.orgonag.fbclan.lfg;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.StringJoiner;
+import java.util.stream.Collectors;
 import lombok.Getter;
 
 /**
@@ -262,26 +264,11 @@ public enum Role
     // "Melee, Melee, N freeze" -> "2x Melee, North freeze".
     public static String summarize(List<Role> roles)
     {
-        Map<Role, Integer> counts = new EnumMap<>(Role.class);
-        List<Role> order = new ArrayList<>();
-        for (Role r : roles)
-        {
-            if (counts.merge(r, 1, Integer::sum) == 1)
-            {
-                order.add(r);
-            }
-        }
-        StringBuilder sb = new StringBuilder();
-        for (Role r : order)
-        {
-            if (sb.length() > 0)
-            {
-                sb.append(", ");
-            }
-            int n = counts.get(r);
-            sb.append(n > 1 ? n + "x " : "").append(r.displayName);
-        }
-        return sb.toString();
+        Map<Role, Integer> counts = new LinkedHashMap<>();
+        for (Role role : roles) counts.merge(role, 1, Integer::sum);
+        StringJoiner summary = new StringJoiner(", ");
+        counts.forEach((role, n) -> summary.add((n > 1 ? n + "x " : "") + role.displayName));
+        return summary.toString();
     }
 
     // required_roles column: comma-separated keys.
@@ -291,12 +278,7 @@ public enum Role
         {
             return null;
         }
-        StringBuilder sb = new StringBuilder();
-        for (Role r : roles)
-        {
-            sb.append(sb.length() > 0 ? "," : "").append(r.key());
-        }
-        return sb.toString();
+        return roles.stream().map(Role::key).collect(Collectors.joining(","));
     }
 
     // Unknown keys (a newer client) are dropped, not fatal.

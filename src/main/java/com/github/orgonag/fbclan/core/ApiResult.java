@@ -2,6 +2,7 @@ package com.github.orgonag.fbclan.core;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import lombok.Value;
 import lombok.AllArgsConstructor;
 
@@ -10,6 +11,7 @@ import lombok.AllArgsConstructor;
 @AllArgsConstructor
 public class ApiResult
 {
+    private static final JsonPrimitive OK = new JsonPrimitive("ok");
     int httpStatus;
     JsonElement body;
     String error;
@@ -21,24 +23,21 @@ public class ApiResult
         catch (RuntimeException e) { return -1; }
     }
 
-    public boolean successful()
-    {
-        if (httpStatus < 200 || httpStatus >= 300 || error != null) return false;
-        return body == null || !body.isJsonObject() || !body.getAsJsonObject().has("status")
-            || "ok".equals(Supabase.str(body.getAsJsonObject(), "status"));
-    }
+    public boolean delivered() { return httpStatus >= 200 && httpStatus < 300 && error == null; }
     public boolean retryable() { return httpStatus == 0 || httpStatus == 429 || httpStatus >= 500; }
-    // The server read the request and said no (bad input, or a non-ok
-    // status); anything else may work later.
-    public boolean refused() { return httpStatus == 400 || (httpStatus >= 200 && httpStatus < 300 && error == null && !successful()); }
-    public String message()
+    public JsonObject object() { return body != null && body.isJsonObject() ? body.getAsJsonObject() : null; }
+
+    // The board payload has no mandatory status.
+    public JsonObject payload()
     {
-        if (error != null) return error;
-        if (body != null && body.isJsonObject()) {
-            JsonObject o = body.getAsJsonObject();
-            String text = Supabase.str(o, "message");
-            if (!text.isEmpty()) return text;
-        }
-        return "Request failed (HTTP " + httpStatus + ")";
+        JsonObject reply = object();
+        return delivered() && reply != null && (!reply.has("status") || OK.equals(reply.get("status"))) ? reply : null;
+    }
+
+    // Only RPCs with a defined acknowledgement may use this to retire queued work.
+    public boolean acknowledged()
+    {
+        JsonObject reply = object();
+        return delivered() && reply != null && OK.equals(reply.get("status"));
     }
 }

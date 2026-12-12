@@ -4,7 +4,6 @@ import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.swing.BorderFactory;
@@ -26,7 +25,7 @@ abstract class Tab extends JPanel
     protected final JLabel note = Theme.text("", Theme.SUB);
     private final JPanel top = Theme.stack(6);
     private final JTextArea error = Theme.wrap("", Theme.RED);
-    private final AtomicBoolean refreshing = new AtomicBoolean();
+    private boolean refreshing; // EDT only.
 
     Tab(String title, ScheduledExecutorService executor)
     {
@@ -52,21 +51,15 @@ abstract class Tab extends JPanel
 
     public abstract void refresh();
 
-    // Fetch off the EDT, then render; a second call while one is in flight is dropped.
+    // Keep the tab busy until the result reaches the EDT, even if the worker has finished.
     protected <T> void load(Supplier<T> fetch, Consumer<T> render)
     {
-        if (!refreshing.compareAndSet(false, true)) return;
-        Supplier<T> once = () -> {
-            try
-            {
-                return fetch.get();
-            }
-            finally
-            {
-                refreshing.set(false);
-            }
-        };
-        Theme.async(executor, once, render, this::showError);
+        if (refreshing) return;
+        refreshing = true;
+        Theme.async(executor, fetch, render, message -> {
+            refreshing = false;
+            showError(message);
+        });
     }
 
     // EDT. Null clears.

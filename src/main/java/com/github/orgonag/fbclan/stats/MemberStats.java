@@ -3,10 +3,9 @@ package com.github.orgonag.fbclan.stats;
 import com.github.orgonag.fbclan.FinalBossConfig;
 import com.github.orgonag.fbclan.core.Clan;
 import com.github.orgonag.fbclan.core.Session;
-import com.github.orgonag.fbclan.core.Supabase;
 import com.google.gson.JsonObject;
+import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.atomic.AtomicBoolean;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import net.runelite.api.Client;
@@ -32,19 +31,18 @@ public class MemberStats
     private final Client client;
     private final FinalBossConfig config;
     private final Clan clan;
-    private final Supabase db;
     private final ScheduledExecutorService executor;
 
     private volatile String acknowledged;
-    private final AtomicBoolean sending = new AtomicBoolean();
+    private Future<?> sending; // Client thread only.
+    private long sendingLogin;
 
     @Inject
-    public MemberStats(Client client, FinalBossConfig config, Clan clan, Supabase db, ScheduledExecutorService executor)
+    public MemberStats(Client client, FinalBossConfig config, Clan clan, ScheduledExecutorService executor)
     {
         this.client = client;
         this.config = config;
         this.clan = clan;
-        this.db = db;
         this.executor = executor;
     }
 
@@ -52,41 +50,24 @@ public class MemberStats
     public void maybeSubmit()
     {
         Session session = clan.snapshot();
-        if (!clan.canUpload() || !config.enableStatsUpload() || !clan.onStandardWorld())
-        {
-            return;
-        }
+        if (!clan.current(session) || !config.enableStatsUpload() || !clan.onStandardWorld()) return;
+        if (sending != null && sendingLogin == session.getGeneration() && !sending.isDone()) return;
         int caPoints = client.getVarbitValue(VarbitID.CA_POINTS);
-        if (caPoints <= 0)
-        {
-            return;
-        }
+        if (caPoints <= 0) return;
         String tier = tier(caPoints);
         String signature = session.getGeneration() + ":" + caPoints + ":" + tier;
-        if (signature.equals(acknowledged) || !sending.compareAndSet(false, true)) return;
-        executor.submit(() -> {
-            try
-            {
-                if (clan.current(session) && config.enableStatsUpload() && submit(session.getRsn(), caPoints, tier)
-                    && clan.current(session)) acknowledged = signature;
-            }
-            finally { sending.set(false); }
-        });
-    }
+        if (signature.equals(acknowledged)) return;
 
-    private boolean submit(String rsn, int caPoints, String tier)
-    {
-        // The collection-log fields are never sent and a tier the client
-        // can't read yet is omitted; the RPC treats an absent field as
-        // "no update".
+        // Omit fields the game hasn't loaded. The RPC treats absence as no update.
         JsonObject p = new JsonObject();
-        p.addProperty("p_rsn", rsn);
+        p.addProperty("p_rsn", session.getRsn());
         p.addProperty("p_ca_points", caPoints);
-        if (tier != null)
-        {
-            p.addProperty("p_ca_tier", tier);
-        }
-        return db.rpc("fb_submit_stats", p);
+        if (tier != null) p.addProperty("p_ca_tier", tier);
+        sending = executor.submit(() -> {
+            if (config.enableStatsUpload() && clan.write(session, "fb_submit_stats", p).acknowledged())
+                clan.ifCurrent(session, () -> acknowledged = signature);
+        });
+        sendingLogin = session.getGeneration();
     }
 
     // The highest tier whose cutoff the points reach; null = below Easy

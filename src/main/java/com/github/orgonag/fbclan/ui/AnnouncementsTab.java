@@ -30,7 +30,7 @@ public class AnnouncementsTab extends Tab
         super("Announcements", executor);
         this.content = content;
         this.configManager = configManager;
-        render(content.announcements());
+        render(List.of());
     }
 
     // EDT. True while the newest post hasn't been opened.
@@ -55,10 +55,7 @@ public class AnnouncementsTab extends Tab
     @Override
     public void refresh()
     {
-        load(() -> {
-            if (!content.refreshAnnouncements()) throw new IllegalStateException("Refresh unavailable");
-            return content.announcements();
-        }, this::render);
+        load(content::announcements, this::render);
     }
 
     private void render(List<Announcement> items)

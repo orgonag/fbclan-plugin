@@ -51,20 +51,11 @@ public class Leaderboards
     // Executor. A failed fetch keeps the previous board.
     public boolean refresh()
     {
-        boolean complete = true;
-        JsonArray rows = db.getOrNull("pb_leaderboard", "select=rsn,boss_key,seconds,achieved_at&order=boss_key.asc,rank.asc,rsn.asc");
-        if (rows != null)
-        {
-            board = parse(rows);
-        }
-        else complete = false;
-        rows = db.getOrNull("recent_clan_bests", "select=rsn,boss_key,seconds,achieved_at&order=achieved_at.desc");
-        if (rows != null)
-        {
-            recent = parse(rows);
-        }
-        else complete = false;
-        return complete;
+        JsonArray rows = db.getOrNull("pb_leaderboard", "select=rsn,boss_key,seconds&order=boss_key.asc,rank.asc,rsn.asc");
+        if (rows != null) board = parse(rows);
+        JsonArray latest = db.getOrNull("recent_clan_bests", "select=rsn,boss_key,seconds,achieved_at&order=achieved_at.desc");
+        if (latest != null) recent = parse(latest);
+        return rows != null && latest != null;
     }
 
     private static List<Entry> parse(JsonArray rows)
@@ -76,12 +67,8 @@ public class Leaderboards
             JsonObject row = el.getAsJsonObject();
             String rsn = Supabase.str(row, "rsn");
             String boss = Supabase.str(row, "boss_key");
-            if (rsn.isEmpty() || boss.isEmpty() || !Supabase.has(row, "seconds"))
-            {
-                continue;
-            }
             double seconds = Supabase.doubleOr(row, "seconds", -1);
-            if (seconds <= 0 || seconds >= 86400) continue;
+            if (rsn.isEmpty() || boss.isEmpty() || seconds <= 0 || seconds >= 86400) continue;
             out.add(new Entry(rsn, boss, seconds, Supabase.str(row, "achieved_at")));
         }
         return Collections.unmodifiableList(out);

@@ -16,8 +16,8 @@ import lombok.Value;
 
 /**
  * The fb_board / fb_lfg API (protocol 3). Each write takes the session it
- * acts for and returns null when done, else the server's reason
- * ("Party is full"), or "" when there is no readable reason. Each logical
+ * acts for and returns null when done, else a known local error
+ * or "" when there is no specific reason. Each logical
  * write has one retry identity.
  */
 @Singleton
@@ -37,10 +37,8 @@ public class PartyApi
     // Executor. Null when the board can't be read or parsed.
     public Snapshot fetch()
     {
-        ApiResult response = db.rpcResult("fb_board", new JsonObject());
-        if (!response.successful() || response.getBody() == null || !response.getBody().isJsonObject()) return null;
-        JsonObject body = response.getBody().getAsJsonObject();
-        if (Supabase.intOr(body, "protocol", 0) != 3) return null;
+        JsonObject body = db.board().payload();
+        if (body == null || Supabase.intOr(body, "protocol", 0) != 3) return null;
         List<Party> parties = new ArrayList<>();
         List<FormedParty> formed = new ArrayList<>();
         try
@@ -86,24 +84,18 @@ public class PartyApi
     // The player leaving a party, or withdrawing/dismissing an application.
     public String leave(Session s, String id)
     {
-        JsonObject d = data(id);
-        d.addProperty("rsn", s.getRsn());
-        return command(s, "leave", d, null);
+        return command(s, "leave", target(id, s.getRsn()), null);
     }
 
     // The host removing someone.
     public String kick(Session s, String id, String rsn)
     {
-        JsonObject d = data(id);
-        d.addProperty("rsn", rsn);
-        return command(s, "kick", d, null);
+        return command(s, "kick", target(id, rsn), null);
     }
 
     public String setStatus(Session s, String id, String rsn, Party.Status status)
     {
-        JsonObject d = data(id);
-        d.addProperty("rsn", rsn);
-        return command(s, status == Party.Status.ACCEPTED ? "accept" : "decline", d, null);
+        return command(s, status == Party.Status.ACCEPTED ? "accept" : "decline", target(id, rsn), null);
     }
 
     // `party` as last loaded. Someone who already applied is accepted instead
@@ -119,12 +111,9 @@ public class PartyApi
             return !existing.isPending() && "Application changed or removed".equals(accepted)
                 ? "You declined them earlier. Ask them to apply again." : accepted;
         }
-        JsonObject d = data(party.getId());
-        d.addProperty("rsn", rsn);
+        JsonObject d = target(party.getId(), rsn);
         d.addProperty("role", role == null ? null : role.key());
-        String added = command(s, "add", d, null);
-        // They applied (or were declined) since the last refresh.
-        return added != null && added.startsWith("duplicate key") ? "They have just applied. Accept them from the list above." : added;
+        return command(s, "add", d, null);
     }
 
     public String deleteFormed(Session s, String id)
@@ -140,9 +129,7 @@ public class PartyApi
 
     public String kickFormed(Session s, String formedId, String rsn)
     {
-        JsonObject d = data(formedId);
-        d.addProperty("rsn", rsn);
-        return command(s, "kick_formed", d, null);
+        return command(s, "kick_formed", target(formedId, rsn), null);
     }
 
     // ------------------------------------------------------------ plumbing
@@ -151,6 +138,13 @@ public class PartyApi
     {
         JsonObject d = new JsonObject();
         d.addProperty("id", id);
+        return d;
+    }
+
+    private static JsonObject target(String id, String rsn)
+    {
+        JsonObject d = data(id);
+        d.addProperty("rsn", rsn);
         return d;
     }
 
@@ -167,16 +161,31 @@ public class PartyApi
         args.add("p_data", data);
         args.addProperty("p_operation", UUID.randomUUID().toString());
         if (expected != null) args.addProperty("p_expected", expected);
-        String reason = "";
         for (int attempt = 0; attempt < 2 && clan.current(session); attempt++)
         {
-            ApiResult result = db.rpcResult("fb_lfg", args);
-            if (result.successful()) return null;
-            // A domain refusal (HTTP 200 with a non-ok status) carries a
-            // readable reason; transport errors don't.
-            if (result.getHttpStatus() >= 200 && result.getHttpStatus() < 300 && result.getError() == null) reason = result.message();
-            if (!result.retryable()) return reason;
+            ApiResult result = clan.write(session, "fb_lfg", args);
+            if (result.acknowledged()) return null;
+            if (!result.retryable() || result.getHttpStatus() == 429) return failure(result);
         }
-        return reason;
+        return "";
+    }
+
+    private static String failure(ApiResult result)
+    {
+        JsonObject reply = result.object();
+        if (reply == null) return "";
+        switch (Supabase.str(reply, "reason"))
+        {
+            case "application_changed": return "Application changed or removed";
+            case "already_applied": return "They have just applied. Accept them from the list above.";
+            case "party_full": return "Party is full.";
+            case "party_missing": return "This party is no longer available.";
+            case "party_changed": return "This party changed. Refresh and try again.";
+            default:
+                if (result.getHttpStatus() == 409) return "This party changed. Refresh and try again.";
+                if (result.getHttpStatus() == 404 && "not_found".equals(Supabase.str(reply, "status")))
+                    return "This party is no longer available.";
+                return "";
+        }
     }
 }

@@ -13,7 +13,7 @@ repositories {
     mavenCentral()
 }
 
-def runeLiteVersion = '1.13.6'
+def runeLiteVersion = '1.13.10'
 
 dependencies {
     compileOnly group: 'net.runelite', name: 'client', version: runeLiteVersion
@@ -31,6 +31,11 @@ version = '3.0.0'
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
     options.release.set(11)
+}
+
+// This is the development entry point. Keep actual tests discoverable.
+tasks.named('test') {
+    exclude 'com/github/orgonag/fbclan/FinalBossPluginTest.class'
 }
 
 tasks.register('run', JavaExec) {

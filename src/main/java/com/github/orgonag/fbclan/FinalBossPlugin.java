@@ -2,6 +2,7 @@ package com.github.orgonag.fbclan;
 
 import com.github.orgonag.fbclan.clan.ClanContent;
 import com.github.orgonag.fbclan.core.Clan;
+import com.github.orgonag.fbclan.core.Session;
 import com.github.orgonag.fbclan.drops.DropLogger;
 import com.github.orgonag.fbclan.drops.DropRates;
 import com.github.orgonag.fbclan.drops.DropRules;
@@ -12,9 +13,6 @@ import com.github.orgonag.fbclan.lfg.PartyBoard;
 import com.github.orgonag.fbclan.pbs.PersonalBests;
 import com.github.orgonag.fbclan.stats.CaBadges;
 import com.github.orgonag.fbclan.stats.MemberStats;
-import com.github.orgonag.fbclan.ui.AnnouncementsTab;
-import com.github.orgonag.fbclan.ui.DropLogTab;
-import com.github.orgonag.fbclan.ui.PartiesTab;
 import com.github.orgonag.fbclan.ui.Sidebar;
 import com.google.inject.Provides;
 import java.util.concurrent.ScheduledExecutorService;
@@ -47,13 +45,11 @@ import net.runelite.http.api.loottracker.LootRecordType;
 /**
  * Clan plugin for the Final Boss OSRS clan (wiseoldman.net group 1055).
  *
- * External services: Wise Old Man (one read per login to verify
- * membership), the clan's Supabase database (drop log, LFG parties,
- * screenshots, personal bests, member stats, and the read-only curated
- * content), the OSRS hiscores via RuneLite's client (optional LFG kill
- * counts), and an optional user-supplied Discord webhook. Nothing about
- * the player leaves the client until the WOM check passes; each upload
- * can be switched off individually. See {@link FinalBossConfig}.
+ * The clan's Supabase backend checks the character name against the daily
+ * roster and hosts the drop log, parties, screenshots, personal bests,
+ * stats and curated content. Optional features use RuneLite hiscores
+ * and a user-supplied Discord webhook. Clan uploads wait for membership
+ * and can be switched off individually. See {@link FinalBossConfig}.
  */
 @PluginDescriptor(
     name = "Final Boss",
@@ -80,9 +76,6 @@ public class FinalBossPlugin extends Plugin
     @Inject private LfgCommand lfgCommand;
     // Swing: built in startUp (on the EDT), not at injection time.
     private Sidebar sidebar;
-    private AnnouncementsTab announcementsTab;
-    private DropLogTab dropLogTab;
-    private PartiesTab partiesTab;
 
     private NavigationButton navButton;
     private BoardInfoBox boardInfoBox;
@@ -98,9 +91,6 @@ public class FinalBossPlugin extends Plugin
     protected void startUp()
     {
         sidebar = injector.getInstance(Sidebar.class);
-        announcementsTab = injector.getInstance(AnnouncementsTab.class);
-        dropLogTab = injector.getInstance(DropLogTab.class);
-        partiesTab = injector.getInstance(PartiesTab.class);
         // Locked until this session's membership check passes (a re-enable starts over).
         sidebar.showLoggedOut();
         clan.activate();
@@ -109,10 +99,8 @@ public class FinalBossPlugin extends Plugin
         content.resetSession();
         badges.reset();
 
-        // Startup fetches, all off the client thread.
-        executor.submit(this::loadContent);
-        // Warms the cache and populates the tab before it's first opened.
-        announcementsTab.refresh();
+        // Warm the item rules before the first loot event. Member content waits for login.
+        executor.submit(content::loadMissing);
 
         navButton = NavigationButton.builder()
             .tooltip("Final Boss")
@@ -142,51 +130,35 @@ public class FinalBossPlugin extends Plugin
 
     private void onStatus(Clan.Status status)
     {
-        long generation = clan.snapshot().getGeneration();
-        SwingUtilities.invokeLater(() -> {
-            if (clan.snapshot().getGeneration() != generation) return;
-            sidebar.show(status);
-            if (status == Clan.Status.MEMBER)
-            {
-                sidebar.refreshActiveTab();
-            }
-        });
-        if (status != Clan.Status.MEMBER)
+        Session session = clan.snapshot();
+        if (status != Clan.Status.MEMBER && dropRefresh != null)
         {
-            return;
+            // A session can expire while the same character remains logged in.
+            stopPolling();
+            SwingUtilities.invokeLater(sidebar::closeWindows);
         }
-        startPolling();
+        SwingUtilities.invokeLater(() -> {
+            if (session == clan.snapshot()) sidebar.show(status);
+        });
+        if (status != Clan.Status.MEMBER) return;
+        parties.start();
+        if (dropRefresh == null)
+        {
+            dropRefresh = executor.scheduleAtFixedRate(() -> SwingUtilities.invokeLater(() -> {
+                if (clan.current(session)) sidebar.refreshDropsIfVisible();
+            }), 60, 60, TimeUnit.SECONDS);
+        }
+        loadBadges();
         // Members only: the ~700 KB drop-rate table (once per client session).
         executor.submit(dropRates::load);
-        // Retries whatever the startup fetch missed.
-        executor.submit(this::loadContent);
+        executor.submit(content::loadMissing);
         // World-type and varp reads belong on the client thread.
         clientThread.invokeLater(() -> {
+            if (!clan.current(session)) return;
             pbs.sync();
             stats.maybeSubmit();
             executor.submit(drops::flush);
         });
-    }
-
-    private void loadContent()
-    {
-        content.loadMissing();
-        content.maybeShowWelcome();
-    }
-
-    private void startPolling()
-    {
-        parties.start();
-        // The feed only refreshes while its tab is on screen (opening the tab
-        // or the panel refreshes it at once), whether or not this player
-        // uploads their own drops.
-        if (dropRefresh == null)
-        {
-            dropRefresh = executor.scheduleAtFixedRate(() -> SwingUtilities.invokeLater(() -> {
-                if (dropLogTab.isShowing()) dropLogTab.refresh();
-            }), 60, 60, TimeUnit.SECONDS);
-        }
-        loadBadges();
     }
 
     // CA icon tiers: once per client session, and only while the icons are on.
@@ -195,11 +167,16 @@ public class FinalBossPlugin extends Plugin
         if (config.enableChatBadges()) executor.submit(badges::loadOnce);
     }
 
-    private void stopPolling()
+    private void stopParties()
     {
         parties.stop();
-        SwingUtilities.invokeLater(partiesTab::reset);
+        SwingUtilities.invokeLater(sidebar::resetParties);
         killcounts.clear();
+    }
+
+    private void stopPolling()
+    {
+        stopParties();
         if (dropRefresh != null)
         {
             dropRefresh.cancel(true);
@@ -212,31 +189,27 @@ public class FinalBossPlugin extends Plugin
     @Subscribe
     public void onGameStateChanged(GameStateChanged event)
     {
-        if (event.getGameState() == GameState.LOGGED_IN)
+        if (event.getGameState() == GameState.LOGGED_IN && !clan.isVerified())
         {
-            if (!clan.isVerified())
-            {
-                // Let the login flow settle before reading the player name.
-                clan.verifyAfter(3);
-            }
+            // Let the login flow settle before reading the player name.
+            clan.verifyAfter(3);
         }
-        else if (event.getGameState() == GameState.LOGIN_SCREEN && (clan.isVerified() || clan.rsn() != null))
+        else if (event.getGameState() == GameState.LOGIN_SCREEN)
         {
-            clan.reset();
-            stopPolling();
-            SwingUtilities.invokeLater(() -> {
-                sidebar.closeWindows();
-                sidebar.showLoggedOut();
-            });
+            resetSession(false);
         }
     }
 
     @Subscribe
     public void onRuneScapeProfileChanged(RuneScapeProfileChanged event)
     {
+        resetSession(client.getGameState() == GameState.LOGGED_IN);
+    }
+
+    private void resetSession(boolean loggedIn)
+    {
         clan.reset();
         stopPolling();
-        boolean loggedIn = client.getGameState() == GameState.LOGGED_IN;
         SwingUtilities.invokeLater(() -> {
             sidebar.closeWindows();
             if (loggedIn) sidebar.show(Clan.Status.VERIFYING);
@@ -258,8 +231,8 @@ public class FinalBossPlugin extends Plugin
         else if ("enableLfg".equals(event.getKey()))
         {
             clientThread.invokeLater(() -> {
-                stopPolling();
-                if (clan.isVerified()) startPolling();
+                stopParties();
+                if (clan.isVerified()) parties.start();
             });
         }
     }
@@ -282,7 +255,7 @@ public class FinalBossPlugin extends Plugin
         {
             executor.submit(drops::flush);
         }
-        // PBs (from RuneLite's own records) and CL/CA stats: every 30 minutes.
+        // PBs and combat achievements every 30 minutes.
         if (client.getTickCount() % 3000 == 0)
         {
             pbs.sync();

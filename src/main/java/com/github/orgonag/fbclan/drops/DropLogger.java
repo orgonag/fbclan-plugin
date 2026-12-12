@@ -10,6 +10,7 @@ import com.github.orgonag.fbclan.core.Supabase;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import java.awt.Color;
 import java.awt.Font;
 import java.awt.FontMetrics;
@@ -21,17 +22,20 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalDouble;
 import java.util.Set;
+import java.util.StringJoiner;
 import java.util.UUID;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import javax.imageio.ImageIO;
+import javax.imageio.stream.MemoryCacheImageOutputStream;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import lombok.Value;
@@ -69,14 +73,17 @@ public class DropLogger
     private static final String BUCKET = "drop-screenshots";
     private static final String COLUMNS = "rsn,npc_name,item_name,item_id,ge_value,quantity,occurred_at,screenshot_url,rarity";
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
-    // The only shape the server accepts (fb_attach_screenshot): "<uuid>.png".
-    private static final Pattern SCREENSHOT_FILE = Pattern.compile("[0-9a-f-]{36}\\.png");
+    private static final Pattern ID = Pattern.compile("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}");
+    private static final Pattern SCREENSHOT_FILE = Pattern.compile(ID + "\\.png");
+    private static final JsonPrimitive CONFLICT = new JsonPrimitive("conflict");
+    private static final JsonPrimitive NOT_FOUND = new JsonPrimitive("not_found");
 
     private final DropOutbox outbox = new DropOutbox(RuneLite.RUNELITE_DIR.toPath().resolve("finalboss-outbox"));
     private final AtomicBoolean flushing = new AtomicBoolean();
-    private final AtomicBoolean framePending = new AtomicBoolean();
+    private final Map<String, String> retryAfter = new HashMap<>(); // Only accessed by the active flush.
     // Rows waiting for the next rendered frame; one screenshot covers all of them.
     private final List<JsonObject> awaitingFrame = new ArrayList<>();
+    private Session frameOwner;
     private final Client client;
     private final FinalBossConfig config;
     private final Clan clan;
@@ -115,7 +122,7 @@ public class DropLogger
         this.drawManager = drawManager;
         this.partyService = partyService;
         this.executor = executor;
-        this.http = http.newBuilder().callTimeout(20, TimeUnit.SECONDS).build();
+        this.http = http.newBuilder().followRedirects(false).callTimeout(20, TimeUnit.SECONDS).build();
     }
 
     // A file in the plugin's own screenshot bucket. The drop viewer opens nothing else.
@@ -132,8 +139,8 @@ public class DropLogger
     // Client thread.
     public void onLoot(String source, Collection<ItemStack> items)
     {
-        String rsn = clan.rsn();
-        if (!clan.canUpload() || !config.enableDropLogging())
+        Session session = clan.snapshot();
+        if (!clan.current(session) || !config.enableDropLogging())
         {
             return;
         }
@@ -174,7 +181,7 @@ public class DropLogger
                 drops.add(new Drop(name, id, value, qty, rarity.isPresent() ? rarity.getAsDouble() : null));
             }
         }
-        if (!drops.isEmpty()) dispatch(rsn, display, drops);
+        if (!drops.isEmpty()) dispatch(session, display, drops);
     }
 
     // Pets only announce themselves in chat. Untradeable, so they bypass
@@ -226,7 +233,8 @@ public class DropLogger
         String message = petMessage;
         petTick = -1;
         // Still the login that got the message.
-        if (!clan.canUpload() || !config.enableDropLogging() || clan.snapshot().getGeneration() != petLogin) return;
+        Session session = clan.snapshot();
+        if (!clan.current(session) || !config.enableDropLogging() || session.getGeneration() != petLogin) return;
         String source = petSource != null ? petSource : "Pet drop";
         String name = "Pet";
         int itemId = 0;
@@ -244,7 +252,7 @@ public class DropLogger
             itemId = petItem;
             name = "Pet (" + itemManager.getItemComposition(itemId).getName() + ")";
         }
-        dispatch(clan.rsn(), source, Collections.singletonList(new Drop(name, itemId, 0, 1, null)));
+        dispatch(session, source, Collections.singletonList(new Drop(name, itemId, 0, 1, null)));
     }
 
     // ------------------------------------------------------------ reads
@@ -273,9 +281,8 @@ public class DropLogger
 
     // ------------------------------------------------------------ pipeline
 
-    private void dispatch(String rsn, String source, List<Drop> drops)
+    private void dispatch(Session session, String source, List<Drop> drops)
     {
-        Session session = clan.snapshot();
         String worldType = clan.onStandardWorld() ? "standard" : "special";
         String occurred = Instant.now().toString();
         List<JsonObject> rows = new ArrayList<>();
@@ -283,7 +290,7 @@ public class DropLogger
         {
             JsonObject row = new JsonObject();
             row.addProperty("event_id", UUID.randomUUID().toString());
-            row.addProperty("rsn", rsn); row.addProperty("npc_name", source);
+            row.addProperty("rsn", session.getRsn()); row.addProperty("npc_name", source);
             row.addProperty("item_name", d.name); row.addProperty("item_id", d.itemId);
             row.addProperty("ge_value", d.value); row.addProperty("quantity", d.quantity);
             row.addProperty("world_type", worldType); row.addProperty("occurred_at", occurred);
@@ -301,11 +308,14 @@ public class DropLogger
         });
         // Screenshots are optional enrichment; no rendered frame is needed to
         // save a drop. Loot from two kills in the same tick shares one frame.
-        if (!config.enableDropScreenshots()) return;
+        if (!screenshotting(session)) return;
         synchronized (awaitingFrame)
         {
+            boolean pending = frameOwner == session;
+            if (!pending) awaitingFrame.clear();
+            frameOwner = session;
             awaitingFrame.addAll(rows);
-            if (!framePending.compareAndSet(false, true)) return;
+            if (pending) return;
         }
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         List<String> party = partyNames();
@@ -313,29 +323,20 @@ public class DropLogger
             List<JsonObject> batch;
             synchronized (awaitingFrame)
             {
+                // A previous login's listener must not consume the new character's frame.
+                if (frameOwner != session) return;
+                frameOwner = null;
                 batch = new ArrayList<>(awaitingFrame);
                 awaitingFrame.clear();
-                framePending.set(false);
             }
-            if (System.nanoTime() > deadline || !screenshotting(session)) return;
+            if (batch.size() > 64 || System.nanoTime() > deadline || !screenshotting(session)) return;
             BufferedImage copy = new BufferedImage(frame.getWidth(null), frame.getHeight(null), BufferedImage.TYPE_INT_RGB);
             Graphics2D graphics = copy.createGraphics();
             try { graphics.drawImage(frame, 0, 0, null); } finally { graphics.dispose(); }
             executor.submit(() -> {
                 if (!screenshotting(session)) return;
-                String path = uploadScreenshot(copy, party);
-                if (path == null) return;
-                for (JsonObject row : batch)
-                {
-                    if (!screenshotting(session)) return;
-                    JsonObject attachment = new JsonObject();
-                    attachment.addProperty("p_event", Supabase.str(row, "event_id"));
-                    attachment.addProperty("p_path", path);
-                    if (db.rpc("fb_attach_screenshot", attachment)) continue;
-                    // Not there yet (the outbox hasn't sent it): send it now, then attach.
-                    JsonObject payload = new JsonObject(); payload.add("p_row", row);
-                    if (db.rpc("fb_submit_drop", payload)) db.rpc("fb_attach_screenshot", attachment);
-                }
+                byte[] png = encodeScreenshot(copy, party);
+                if (png != null) uploadScreenshot(session, batch, png);
             });
         });
     }
@@ -345,6 +346,19 @@ public class DropLogger
         return clan.current(session) && config.enableDropLogging() && config.enableDropScreenshots();
     }
 
+    private ApiResult submit(Session session, JsonObject row)
+    {
+        JsonObject payload = new JsonObject();
+        payload.add("p_row", row);
+        return clan.write(session, "fb_submit_drop", payload);
+    }
+
+    // First and duplicate submissions return the stored row UUID, distinct from the event id.
+    private static boolean saved(ApiResult result)
+    {
+        return result.acknowledged() && ID.matcher(Supabase.str(result.object(), "id")).matches();
+    }
+
     /** Worker only; retry all pending drops for this verified profile. */
     public void flush()
     {
@@ -352,73 +366,98 @@ public class DropLogger
         if (!clan.current(session) || !config.enableDropLogging() || !flushing.compareAndSet(false, true)) return;
         try
         {
+            // Resume beyond repeated refusals even when directory order changes between scans.
+            List<JsonObject> pending = outbox.pending(session);
+            String after = retryAfter.getOrDefault(session.getProfile(), "");
+            pending.sort(Comparator.comparing((JsonObject r) -> Supabase.str(r, "event_id").compareTo(after) <= 0)
+                .thenComparing(r -> Supabase.str(r, "event_id")));
             int unexplained = 0;
-            for (JsonObject row : outbox.pending(session))
+            for (JsonObject row : pending)
             {
-                if (!clan.current(session) || !config.enableDropLogging()) break;
-                JsonObject payload = new JsonObject(); payload.add("p_row", row);
-                ApiResult result = db.rpcResult("fb_submit_drop", payload);
-                if (!result.successful())
+                if (!clan.current(session) || !config.enableDropLogging()) return;
+                ApiResult result = submit(session, row);
+                JsonObject reply = result.object();
+                String id = Supabase.str(row, "event_id");
+                if (saved(result))
                 {
-                    // Only a refusal sets a drop aside. Offline or a server fault: everything waits.
-                    // Anything else stays queued, and a few of those in a row end this attempt.
-                    if (result.retryable() || (!result.refused() && ++unexplained >= 3)) break;
-                    if (!result.refused()) continue;
-                    outbox.reject(Supabase.str(row, "event_id"));
-                    log.warn("Drop rejected by database; saved locally for inspection: {}", result.message());
+                    outbox.remove(id);
+                    if (clan.current(session) && config.enableDropLogging()) discord(row);
+                }
+                else if (reply != null && CONFLICT.equals(reply.get("status"))
+                    && (result.delivered() || (result.getHttpStatus() == 409 && result.getError() == null)))
+                {
+                    outbox.reject(id);
+                    log.warn("Drop event conflict saved locally for inspection");
+                }
+                else
+                {
+                    // A missing or unfamiliar receipt never retires the event.
+                    if (result.retryable() || result.getHttpStatus() == 401) return;
+                    if (++unexplained >= 3)
+                    {
+                        retryAfter.put(session.getProfile(), id);
+                        return;
+                    }
                     continue;
                 }
-                outbox.remove(Supabase.str(row, "event_id"));
-                // Webhooks are deliberately best effort, independent of the durable clan record.
-                if (clan.current(session) && config.enableDropLogging()) discord(Supabase.str(row, "rsn"), Supabase.str(row, "npc_name"),
-                    new Drop(Supabase.str(row, "item_name"), row.get("item_id").getAsInt(), row.get("ge_value").getAsLong(), row.get("quantity").getAsInt(),
-                        Supabase.has(row, "rarity") ? row.get("rarity").getAsDouble() : null));
+                unexplained = 0;
             }
+            retryAfter.remove(session.getProfile());
         }
         catch (IOException | RuntimeException e) { log.warn("Drop retry failed", e); }
         finally { flushing.set(false); }
     }
 
-    private void discord(String rsn, String source, Drop d)
+    // A failed personal webhook must not interrupt the durable clan queue.
+    private void discord(JsonObject row)
     {
         String url = config.discordWebhookUrl();
-        if (url == null || url.isEmpty())
-        {
-            return;
-        }
+        if (url == null || url.isEmpty()) return;
         if (!url.startsWith("https://discord.com/api/webhooks/") && !url.startsWith("https://discordapp.com/api/webhooks/"))
         {
             log.warn("Discord webhook URL is not a Discord webhook, skipping");
             return;
         }
-        String value = d.value > 0 ? " (" + DropRules.formatGp(d.value) + " GP)" : "";
-        String rate = d.rarity != null && d.rarity > 0 ? " [" + DropRules.formatRarity(d.rarity) + "]" : "";
+        long gp = Supabase.longOr(row, "ge_value", 0);
+        double rarity = Supabase.doubleOr(row, "rarity", 0);
+        String value = gp > 0 ? " (" + DropRules.formatGp(gp) + " GP)" : "";
+        String rate = rarity > 0 ? " [" + DropRules.formatRarity(rarity) + "]" : "";
         JsonObject embed = new JsonObject();
-        embed.addProperty("title", rsn + " received a drop!");
-        embed.addProperty("description", d.name + value + rate + " from " + source);
+        embed.addProperty("title", Supabase.str(row, "rsn") + " received a drop!");
+        embed.addProperty("description", Supabase.str(row, "item_name") + value + rate + " from " + Supabase.str(row, "npc_name"));
         embed.addProperty("color", 0xFFD700);
         JsonArray embeds = new JsonArray();
         embeds.add(embed);
         JsonObject payload = new JsonObject();
         payload.add("embeds", embeds);
-        Request request = new Request.Builder().url(url).post(RequestBody.create(JSON, payload.toString())).build();
-        try (Response response = http.newCall(request).execute())
+        try (Response response = http.newCall(new Request.Builder().url(url)
+            .post(RequestBody.create(JSON, payload.toString())).build()).execute())
         {
-            if (!response.isSuccessful())
-            {
-                log.warn("Discord webhook failed: {}", response.code());
-            }
+            if (!response.isSuccessful()) log.warn("Discord webhook failed: {}", response.code());
         }
-        catch (IOException e)
-        {
-            log.warn("Discord webhook error", e);
-        }
+        catch (IOException | RuntimeException e) { log.warn("Discord webhook error"); }
     }
 
     // ------------------------------------------------------------ screenshots
 
+    private void uploadScreenshot(Session session, List<JsonObject> rows, byte[] png)
+    {
+        if (!screenshotting(session)) return;
+        StringJoiner ids = new StringJoiner(",");
+        for (JsonObject row : rows) ids.add(Supabase.str(row, "event_id"));
+        String events = ids.toString();
+        ApiResult result = clan.screenshot(session, events, png);
+        if (result.getHttpStatus() != 404 || result.object() == null || !NOT_FOUND.equals(result.object().get("status"))) return;
+        // The frame arrived before the drop(s). Replay the original event IDs without touching the outbox.
+        for (JsonObject row : rows)
+        {
+            if (!screenshotting(session) || !saved(submit(session, row))) return;
+        }
+        if (screenshotting(session)) clan.screenshot(session, events, png);
+    }
+
     // `image` is this drop's own copy of the frame; the party line is drawn onto it.
-    private String uploadScreenshot(BufferedImage image, List<String> party)
+    private byte[] encodeScreenshot(BufferedImage image, List<String> party)
     {
         try
         {
@@ -435,13 +474,15 @@ public class DropLogger
             }
             g.dispose();
             ByteArrayOutputStream out = new ByteArrayOutputStream();
-            ImageIO.write(image, "png", out);
-            String path = UUID.randomUUID() + ".png";
-            return db.upload(BUCKET, path, out.toByteArray(), "image/png") == null ? null : path;
+            try (MemoryCacheImageOutputStream stream = new MemoryCacheImageOutputStream(out))
+            {
+                if (!ImageIO.write(image, "png", stream)) return null;
+            }
+            return out.size() <= 8 * 1024 * 1024 ? out.toByteArray() : null;
         }
         catch (IOException | RuntimeException e)
         {
-            log.warn("Failed to upload drop screenshot", e);
+            log.warn("Failed to encode drop screenshot");
             return null;
         }
     }

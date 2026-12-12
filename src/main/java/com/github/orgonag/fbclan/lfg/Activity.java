@@ -112,15 +112,11 @@ public enum Activity
         int preferred;
         switch (this)
         {
-            case TOB: preferred = 4; break;
             case COX: case TOA: preferred = 3; break;
-            case BA: preferred = 5; break;
-            case YAMA: case ROYAL_TITANS: preferred = 2; break;
             case CLAN_MASS: preferred = 20; break;
             default: preferred = 4; break;
         }
-        int min = minSize();
-        return Math.max(min, Math.min(Math.max(min, maxPartySize), preferred));
+        return Math.max(minSize(), Math.min(maxPartySize, preferred));
     }
 
     // The smallest party this can be posted for (never below two).

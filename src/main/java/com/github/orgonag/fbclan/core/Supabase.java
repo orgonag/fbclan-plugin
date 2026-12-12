@@ -20,14 +20,10 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 
 /**
- * The clan database (Supabase / PostgREST). The anon key below is public
- * by design: it can only read the tables and views the plugin shows, and
- * every write goes through a server-side function that validates it. See
- * README "External services and privacy".
+ * The clan database (Supabase / PostgREST). The public anon key identifies
+ * the project. The server must enforce access to data and storage.
  *
- * Every call is blocking network I/O — run on the executor. Reads
- * return null on failure; RPCs return an {@link ApiResult} (or just
- * success), uploads the public URL or null.
+ * Only public reads use this client. Run network calls on the executor.
  */
 @Slf4j
 @Singleton
@@ -42,7 +38,7 @@ public class Supabase
     @Inject
     public Supabase(OkHttpClient http)
     {
-        this.http = http.newBuilder().callTimeout(20, TimeUnit.SECONDS).build();
+        this.http = http.newBuilder().callTimeout(20, TimeUnit.SECONDS).followRedirects(false).build();
     }
 
     // ------------------------------------------------------------ reads
@@ -54,27 +50,27 @@ public class Supabase
     {
         JsonArray all = new JsonArray();
         boolean limited = query.contains("limit=");
-        for (int offset = 0; offset < 100_000;)
+        while (all.size() < 100_000)
         {
             Request.Builder builder = base(PROJECT_URL + "/rest/v1/" + table + "?" + query
-                + (limited ? "" : "&offset=" + offset + "&limit=500"));
+                + (limited ? "" : "&offset=" + all.size() + "&limit=500"));
             if (!limited) builder.header("Prefer", "count=exact");
             ApiResult result = execute(builder.get().build());
-            if (!result.successful() || result.getBody() == null || !result.getBody().isJsonArray()) return null;
+            if (!result.delivered() || result.getBody() == null || !result.getBody().isJsonArray()) return null;
             JsonArray rows = result.getBody().getAsJsonArray();
+            if (limited) return rows;
             all.addAll(rows);
             long total = result.totalRows();
-            if (limited || rows.size() == 0 || (total >= 0 ? all.size() >= total : rows.size() < 500)) return all;
-            offset += rows.size();
+            if (total >= 0 ? all.size() >= total : rows.size() < 500) return all;
+            if (rows.size() == 0) return null; // Incomplete page. Keep the previous cache.
         }
         log.warn("Supabase result exceeds supported size for {}", table);
         return null;
     }
 
-    public ApiResult rpcResult(String function, JsonObject args)
+    public ApiResult board()
     {
-        return execute(base(PROJECT_URL + "/rest/v1/rpc/" + function)
-            .post(RequestBody.create(JSON, args.toString())).build());
+        return execute(base(PROJECT_URL + "/rest/v1/rpc/fb_board").post(RequestBody.create(JSON, "{}")).build());
     }
 
     private ApiResult execute(Request request)
@@ -93,27 +89,9 @@ public class Supabase
         }
         catch (IOException | RuntimeException e)
         {
-            log.debug("Supabase request unavailable", e);
+            log.debug("Supabase request unavailable ({})", e.getClass().getSimpleName());
             return new ApiResult(0, null, "Cannot reach the clan database");
         }
-    }
-
-    // ------------------------------------------------------------ writes
-
-    // A Postgres function exposed by PostgREST (improve-only submits).
-    public boolean rpc(String function, JsonObject args)
-    {
-        return rpcResult(function, args).successful();
-    }
-
-    // Storage upload; returns the public URL or null.
-    public String upload(String bucket, String path, byte[] bytes, String contentType)
-    {
-        ApiResult result = execute(base(PROJECT_URL + "/storage/v1/object/" + bucket + "/" + path)
-            .post(RequestBody.create(MediaType.parse(contentType), bytes)).build());
-        if (result.successful()) return publicUrl(bucket, path);
-        log.warn("Screenshot upload failed: {}", result.message());
-        return null;
     }
 
     public static String publicUrl(String bucket, String path)
@@ -147,8 +125,8 @@ public class Supabase
 
     public static int intOr(JsonObject row, String key, int def)
     {
-        try { return has(row, key) ? new BigDecimal(str(row, key)).intValueExact() : def; }
-        catch (RuntimeException e) { return def; }
+        Integer value = intOrNull(row, key);
+        return value == null ? def : value;
     }
 
     public static long longOr(JsonObject row, String key, long def)

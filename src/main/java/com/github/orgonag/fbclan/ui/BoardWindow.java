@@ -5,9 +5,7 @@ import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import javax.swing.BorderFactory;
@@ -36,6 +34,7 @@ class BoardWindow
     private JDialog dialog;
     private Choice<Integer> boards;
     private JComboBox<String> bossBox;
+    private Map<String, String> bosses = Map.of();
     private JTextField find;
     // Set while the boss list is rebuilt, so its listener stays quiet.
     private boolean rebuilding;
@@ -134,13 +133,12 @@ class BoardWindow
         if (pbs)
         {
             Object picked = bossBox.getSelectedItem();
-            List<String> names = new ArrayList<>();
-            names.add(NEWEST);
-            names.addAll(tab.bosses().keySet());
+            bosses = tab.bosses();
             rebuilding = true;
             bossBox.removeAllItems();
-            names.forEach(bossBox::addItem);
-            bossBox.setSelectedItem(picked != null && names.contains(picked) ? picked : NEWEST);
+            bossBox.addItem(NEWEST);
+            bosses.keySet().forEach(bossBox::addItem);
+            if (picked != null && bosses.containsKey(picked)) bossBox.setSelectedItem(picked);
             rebuilding = false;
         }
         renderRows();
@@ -150,7 +148,6 @@ class BoardWindow
     {
         int index = boards.value();
         String bossName = index == 4 ? (String) bossBox.getSelectedItem() : null;
-        Map<String, String> bosses = tab.bosses();
         LeaderboardsTab.Board board = tab.board(index, bossName == null || NEWEST.equals(bossName) ? null : bosses.get(bossName));
         LeaderboardsTab.Row mine = tab.mine(board);
         String query = find.getText().trim().toLowerCase(Locale.ROOT);

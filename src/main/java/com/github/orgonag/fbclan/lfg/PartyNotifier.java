@@ -170,7 +170,7 @@ public class PartyNotifier
     }
 
     // Posts that appeared since the last poll, the player's own included
-    // so everyone sees the same line: "Dopezt created a party of 4 for
+    // so everyone sees the same line: "Example Host created a party of 4 for
     // ToB (ASAP)." Posts made while this player was offline are on the
     // board already and aren't replayed.
     private static void newPosts(Map<String, Party> prev, List<Party> now, Set<String> reopened, List<String> out)

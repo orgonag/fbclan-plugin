@@ -154,16 +154,6 @@ public class PartyBoard
         return null;
     }
 
-    public int mineScheduled()
-    {
-        int n = 0;
-        for (Party p : mine())
-        {
-            if (p.isScheduled()) n++;
-        }
-        return n;
-    }
-
     // "ASAP", or the start in the player's time zone: "Sat 20:00".
     public static String when(Instant at)
     {

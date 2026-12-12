@@ -133,16 +133,21 @@ public class Sidebar extends PluginPanel
         if (name.equals("Announcements")) announcements.markRead();
     }
 
-    public void refreshActiveTab()
+    public void refreshDropsIfVisible()
     {
-        tabPanels.get(activeTab).refresh();
+        if (unlocked && dropLog.isShowing()) dropLog.refresh();
+    }
+
+    public void resetParties()
+    {
+        parties.reset();
     }
 
     // The panel was opened: tabs don't refresh while it is closed.
     @Override
     public void onActivate()
     {
-        if (unlocked) refreshActiveTab();
+        if (unlocked) tabPanels.get(activeTab).refresh();
     }
 
     // EDT. Logout, profile change, shutdown: close the pop-out windows.
@@ -217,9 +222,12 @@ public class Sidebar extends PluginPanel
             case MEMBER:
                 cards.show(root, MAIN);
                 unlocked = true;
+                Tab active = tabPanels.get(activeTab);
+                if (active != announcements) announcements.refresh(); // Update the unread bell.
+                active.refresh();
                 return;
             case NOT_MEMBER:
-                status.setText("You're not a member of Final Boss.\n\nVisit wiseoldman.net/groups/" + Clan.WOM_GROUP_ID + " for more info.\n\nJust joined? Retry checks again.");
+                status.setText("This character isn't on the verified roster.\n\nJust joined or changed your name? Try again after the daily roster update.");
                 retry.setVisible(true);
                 break;
             case ERROR:

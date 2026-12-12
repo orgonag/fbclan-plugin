@@ -63,12 +63,19 @@ public class LeaderboardsTab extends Tab
         final List<Row> rows;
         final String empty;
         final String caption;
+        final String age;
 
         Board(List<Row> rows, String empty, String caption)
         {
+            this(rows, empty, caption, "");
+        }
+
+        Board(List<Row> rows, String empty, String caption, String age)
+        {
             this.rows = rows;
             this.empty = empty;
-            this.caption = caption;
+            this.age = age;
+            this.caption = age.isEmpty() ? caption : caption + " · synced " + age;
         }
     }
 
@@ -77,8 +84,8 @@ public class LeaderboardsTab extends Tab
     private final Clan clan;
     private final BoardWindow window;
     private static final long FRESH_MS = 15 * 60_000L;
-    // When both sources last loaded; EDT.
-    private long loadedAt;
+    private static final long RETRY_MS = 30_000L;
+    private long refreshAfter; // EDT only.
 
     @Inject
     public LeaderboardsTab(Leaderboards pbs, Dashboard dashboard, Clan clan, ScheduledExecutorService executor)
@@ -94,17 +101,16 @@ public class LeaderboardsTab extends Tab
     @Override
     public void refresh()
     {
-        // The boards change slowly: refetch at most every 15 minutes.
-        if (System.currentTimeMillis() - loadedAt < FRESH_MS)
+        if (System.currentTimeMillis() < refreshAfter)
         {
             render();
             return;
         }
-        // Render whatever did update, even when one source failed.
+        // Always try both sources. A partial failure should not replay every query on each click.
         load(() -> pbs.refresh() & dashboard.refresh(), ok -> {
-            if (ok) loadedAt = System.currentTimeMillis();
+            refreshAfter = System.currentTimeMillis() + (ok ? FRESH_MS : RETRY_MS);
             render();
-            if (!ok) showError("Refresh failed. Previous data may be out of date.");
+            if (!ok) showError(Theme.REFRESH_FAILED);
         });
     }
 
@@ -115,8 +121,6 @@ public class LeaderboardsTab extends Tab
 
     private void render()
     {
-        String at = dashboard.womSyncedAt();
-        note.setText(at.isEmpty() ? "" : "synced " + Theme.timeAgo(at));
         fill(() -> {
             for (int i = 0; i < TITLES.length; i++)
             {
@@ -131,7 +135,7 @@ public class LeaderboardsTab extends Tab
     {
         Board b = board(index, null);
         Card card = Theme.card(null);
-        card.add(Theme.row(null, Theme.caps(TITLES[index]), Theme.text("›", Theme.FAINT)));
+        card.add(Theme.row(null, Theme.caps(TITLES[index]), Theme.text(b.age.isEmpty() ? "›" : b.age + "  ›", Theme.SUB)));
         if (b.rows.isEmpty())
         {
             card.add(Theme.text(b.empty, Theme.SUB));
@@ -193,15 +197,14 @@ public class LeaderboardsTab extends Tab
     // `boss` only matters for clan bests: null = the newest bests across bosses.
     Board board(int index, String boss)
     {
-        String synced = dashboard.womSyncedAt().isEmpty() ? "" : " · synced " + Theme.timeAgo(dashboard.womSyncedAt());
         switch (index)
         {
             case 0:
-                return named(dashboard.xpWeek(), v -> Dashboard.shortNumber((long) v), "via Wise Old Man" + synced, NO_WEEK);
+                return wom(Dashboard.XP, v -> Dashboard.shortNumber((long) v), "via Wise Old Man", NO_WEEK);
             case 1:
-                return named(dashboard.ehbWeek(), Dashboard::oneDecimal, "efficient hours bossed" + synced, NO_WEEK);
+                return wom(Dashboard.EHB, Dashboard::oneDecimal, "efficient hours bossed", NO_WEEK);
             case 2:
-                return named(dashboard.clBoard(), v -> String.format("%,d", (long) v), "from the OSRS hiscores via Wise Old Man" + synced,
+                return wom(Dashboard.COLLECTIONS, v -> String.format("%,d", (long) v), "from the OSRS hiscores via Wise Old Man",
                     "Waiting for the Wise Old Man sync.");
             case 3:
             {
@@ -237,9 +240,8 @@ public class LeaderboardsTab extends Tab
             }
             default:
             {
-                Dashboard.GpWeek gp = dashboard.gpWeek();
-                Board b = named(gp.getTop(), v -> Dashboard.shortNumber((long) v), "logged drops (1M+/notables) · last 7 days", NO_WEEK);
-                return new Board(b.rows, "No logged drops in the last 7 days.", b.caption);
+                return new Board(named(dashboard.gpWeek().getTop(), v -> Dashboard.shortNumber((long) v)),
+                    "No logged drops in the last 7 days.", "logged drops (1M+/notables) · last 7 days");
             }
         }
     }
@@ -255,16 +257,22 @@ public class LeaderboardsTab extends Tab
         return out;
     }
 
-    private static Board named(List<Named> entries, DoubleFunction<String> fmt, String caption, String empty)
+    private Board wom(String metric, DoubleFunction<String> fmt, String caption, String empty)
     {
-        if (entries == null) return new Board(Collections.emptyList(), "waiting for WOM sync", caption);
+        Dashboard.Feed feed = dashboard.feed(metric);
+        if (feed == null) return new Board(Collections.emptyList(), "waiting for WOM sync", caption);
+        return new Board(named(feed.getEntries(), fmt), empty, caption, Theme.timeAgo(feed.getUpdatedAt()));
+    }
+
+    private static List<Row> named(List<Named> entries, DoubleFunction<String> fmt)
+    {
         List<Row> rows = new ArrayList<>();
         Ranker rank = new Ranker();
         for (Named e : entries)
         {
             rows.add(new Row(rank.of(e.getValue()), e.getRsn(), e.getRsn(), fmt.apply(e.getValue()), null));
         }
-        return new Board(rows, empty, caption);
+        return rows;
     }
 
     // Gold, silver, bronze for places 1-3; grey after.
