@@ -6,6 +6,7 @@ import com.github.orgonag.fbclan.core.Session;
 import com.github.orgonag.fbclan.core.Supabase;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -13,6 +14,8 @@ import java.util.UUID;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import lombok.Value;
+import lombok.extern.slf4j.Slf4j;
+import net.runelite.client.config.ConfigManager;
 
 /**
  * The fb_board / fb_lfg API (protocol 3). Each write takes the session it
@@ -21,17 +24,21 @@ import lombok.Value;
  * write has one retry identity.
  */
 @Singleton
+@Slf4j
 public class PartyApi
 {
     @Value public static class Snapshot { List<Party> parties; List<FormedParty> formed; }
+    private static final String LAST_SETUP = "lastPartySetup";
     private final Supabase db;
     private final Clan clan;
+    private final ConfigManager config;
 
     @Inject
-    public PartyApi(Supabase db, Clan clan)
+    public PartyApi(Supabase db, Clan clan, ConfigManager config)
     {
         this.db = db;
         this.clan = clan;
+        this.config = config;
     }
 
     // Executor. Null when the board can't be read or parsed.
@@ -59,11 +66,33 @@ public class PartyApi
         return new Snapshot(Collections.unmodifiableList(parties), Collections.unmodifiableList(formed));
     }
 
+    public Party lastSetup(Session s)
+    {
+        if (!clan.current(s)) return null;
+        try
+        {
+            String json = config.getConfiguration("finalboss", s.getProfile(), LAST_SETUP);
+            return json == null ? null : Party.fromSetup(new JsonParser().parse(json).getAsJsonObject());
+        }
+        catch (RuntimeException ignored) { return null; }
+    }
+
     public String save(Session s, Party party)
     {
+        if (!party.isHostedBy(s.getRsn())) return "";
         JsonObject d = party.toJson();
         if (party.getId() != null) d.addProperty("id", party.getId());
-        return command(s, party.getId() == null ? "create" : "edit", d, party.getId() == null ? null : party.getVersion());
+        String failure = command(s, party.getId() == null ? "create" : "edit", d, party.getId() == null ? null : party.getVersion());
+        if (failure == null)
+        {
+            // A preference failure must never turn a confirmed post into a retry.
+            try
+            {
+                clan.ifCurrent(s, () -> config.setConfiguration("finalboss", s.getProfile(), LAST_SETUP, party.setup().toString()));
+            }
+            catch (RuntimeException ignored) { log.warn("Could not remember party settings"); }
+        }
+        return failure;
     }
 
     public String disband(Session s, String id)

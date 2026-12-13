@@ -13,7 +13,7 @@ repositories {
     mavenCentral()
 }
 
-def runeLiteVersion = '1.13.10'
+def runeLiteVersion = providers.gradleProperty('hubVersion').getOrElse('1.13.10')
 
 dependencies {
     compileOnly group: 'net.runelite', name: 'client', version: runeLiteVersion

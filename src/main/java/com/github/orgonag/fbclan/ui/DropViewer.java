@@ -10,7 +10,10 @@ import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.Iterator;
+import java.util.Locale;
 import java.util.concurrent.ScheduledExecutorService;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
@@ -27,7 +30,6 @@ import javax.swing.JPanel;
 import javax.swing.KeyStroke;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
-import net.runelite.client.game.ItemManager;
 import net.runelite.client.util.ImageUtil;
 import net.runelite.client.util.LinkBrowser;
 import okhttp3.OkHttpClient;
@@ -47,19 +49,21 @@ public class DropViewer
     private static final long MAX_PIXELS = 24_000_000; // a 6K frame; ~96 MB decoded
     private static final int FIT_W = 760;
     private static final int FIT_H = 460;
+    static final DateTimeFormatter UTC = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss 'UTC'", Locale.ROOT)
+        .withZone(ZoneOffset.UTC);
 
     private final OkHttpClient http;
     private final ScheduledExecutorService executor;
-    private final ItemManager items;
+    private final DropIcons icons;
     private JDialog dialog;
     private String showing;
 
     @Inject
-    public DropViewer(OkHttpClient http, ScheduledExecutorService executor, ItemManager items)
+    DropViewer(OkHttpClient http, ScheduledExecutorService executor, DropIcons icons)
     {
-        this.http = http;
+        this.http = http.newBuilder().followRedirects(false).build();
         this.executor = executor;
-        this.items = items;
+        this.icons = icons;
     }
 
     // EDT. `anchor` is what was clicked; its window owns the dialog.
@@ -86,12 +90,13 @@ public class DropViewer
 
         JPanel header = Theme.stack(1);
         header.add(Theme.bold(d.name + (d.quantity > 1 ? " x " + d.quantity : ""), Theme.TEXT));
-        header.add(Theme.text(d.rsn + " · " + d.npc + " · " + Theme.timeAgo(d.at), Theme.SUB));
+        header.add(Theme.text(d.rsn + " · " + d.npc, Theme.SUB));
+        header.add(Theme.text(d.at == null ? "Time unknown" : UTC.format(d.at), Theme.SUB));
         JPanel value = Theme.stack(1);
         value.add(Theme.right(Theme.bold(d.value > 0 ? DropRules.formatGp(d.value) + " GP" : "", Theme.GOLD)));
         value.add(Theme.right(Theme.text(d.rarity > 0 ? DropRules.formatRarity(d.rarity) : "", d.tier().edge)));
 
-        JLabel image = Theme.text(d.hasScreenshot() ? "Loading screenshot..." : "No screenshot for this drop.", Theme.SUB);
+        JLabel image = Theme.text(d.imageStatus, Theme.SUB);
         image.setHorizontalAlignment(SwingConstants.CENTER);
         Card frame = new Card(Theme.SURFACE, Theme.LINE);
         frame.setLayout(new BorderLayout());
@@ -100,7 +105,7 @@ public class DropViewer
 
         JPanel body = Theme.stack(10);
         body.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
-        body.add(Theme.row(Theme.tile(items, d.itemId(), d.quantity, d.tier(), 40), header, value));
+        body.add(Theme.row(icons.tile(d, 40), header, value));
         body.add(frame);
         if (d.hasScreenshot())
         {

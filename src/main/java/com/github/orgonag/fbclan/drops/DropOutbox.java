@@ -41,7 +41,11 @@ public final class DropOutbox
         }
         finally { Files.deleteIfExists(temporary); }
     }
-    public synchronized List<JsonObject> pending(Session session) throws IOException
+    public List<JsonObject> pending(Session session) throws IOException
+    {
+        return pending(session, true);
+    }
+    synchronized List<JsonObject> pending(Session session, boolean quarantine) throws IOException
     {
         List<JsonObject> out = new ArrayList<>();
         if (!Files.isDirectory(directory)) return out;
@@ -65,6 +69,7 @@ public final class DropOutbox
                 catch (CharacterCodingException | RuntimeException e)
                 {
                     // Not a drop record: set it aside so it can't block the rest.
+                    if (!quarantine) continue;
                     try { setAside(file, ".invalid"); }
                     catch (IOException ignored) { }
                 }

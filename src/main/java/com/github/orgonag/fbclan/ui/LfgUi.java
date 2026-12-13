@@ -29,6 +29,11 @@ final class LfgUi
     {
     }
 
+    static void world(JPanel card, Integer world)
+    {
+        if (world != null && world > 0) card.add(Theme.text("World " + world, Theme.SOFT));
+    }
+
     // A scheduled post's time line: "Starts Today 20:00 · in 3h", then
     // "Started 40m ago" until the server clears it (3 h after the start).
     // Null for ASAP posts.

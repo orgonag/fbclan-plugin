@@ -29,7 +29,7 @@ Post a party or join one from inside RuneLite. Anyone who logs in later sees wha
 **Host a party**
 
 1. Open the **LFG** tab and press **Host a party**.
-2. Pick the activity and party size.
+2. Check the activity and party size. The form remembers your last successful setup for this character, including roles and requirements. Each new post starts with the current world, a fresh time and empty notes.
 3. Leave it on **ASAP**, or choose **Later** and set a start time up to 7 days ahead.
 4. Press **Post now**. For roles, a minimum KC, the loot rule (Split by default, or FFA) or a description, press **Next (details)** first. Your own role starts as **Any**: you take whichever seat is left, so applicants can pick freely.
 
@@ -45,7 +45,7 @@ Post a party or join one from inside RuneLite. Anyone who logs in later sees wha
 - Hosts can accept, decline or kick, and can add a member by name if a friend isn't using the plugin. A typed-in name only holds a seat, shows as "Name - M" and never affects the real player of that name; only the host can remove it. Applicants and hosts get a chat message for each of these.
 - The host is told when a member leaves, and when a member of an ASAP party has been offline for a few minutes (they stay in the party). Members are told when they're kicked or the leader disbands the party.
 - A host can run 1 ASAP post and up to 7 scheduled posts at once.
-- Scheduled parties remind the host and accepted members in chat 15 minutes before the start.
+- Scheduled parties remind the host and accepted members 15 minutes before the start. Signing in during that window also gives you the reminder. The open and formed cards show the posted world when available. Cancelling a post asks for confirmation.
 - When anyone posts a new party, you included, everyone gets a chat line such as "Example Host created a party of 4 for ToB (ASAP)". Turn it off with **Announce new parties in chat** (or with **Party chat notifications**, which silences every LFG chat line).
 - While the board has posts, the clan logo appears in RuneLite's infobox row (where boss timers go) captioned ASAP/total, e.g. "2/6". Hover it for the breakdown by activity. It follows RuneLite's infobox size and position settings; turn it off with **Show party board infobox**.
 - Filled parties show in a **Formed** list: ASAP ones for 3 hours, scheduled ones until 12 hours after their start.
@@ -69,9 +69,10 @@ Clue scrolls, long and curved bones, champion scrolls and keys are never logged 
 
 **Reading the feed**
 
-- Filters: All, Mine, Rare+ and Pets. The tile colour shows how special a drop is.
-- **Top drop** pins the biggest drop of the last 24 hours.
-- Click any drop for its details and, when it has one, its screenshot.
+- **All** shows the latest 50 eligible clan drops. **Mine** loads the latest 50 for your character. **Rare+** and **Pets** filter the clan list. Use **Find** to search the loaded entries by player, item or source.
+- The count, GP and **Clan top** cover all eligible clan drops in the last 24 hours, even on busy days. Hover over the totals for exact figures.
+- Click any drop for the date, UTC time and available screenshot. If staff remove a picture, the drop and its value stay in the log. Pet icons use the local game cache. For unnamed or duplicate pets, the log shows the sprite when the source identifies a single pet. A paw means the pet could not be identified.
+- The panel reports pending and confirmed drops separately from screenshots. A local save failure means the plugin could not queue that drop. Keep your own evidence in that case.
 - The feed refreshes every minute while the Drops tab is open.
 
 **Screenshots and Discord**
@@ -80,7 +81,7 @@ Clue scrolls, long and curved bones, champion scrolls and keys are never logged 
 
 If an image upload fails, the drop can still be logged. Screenshots over 8 MiB are skipped. You can also paste your own Discord webhook to post your drops to a channel.
 
-NPC kills and reward chests are covered. Keep RuneLite's core **Loot Tracker** plugin enabled for raid and chest loot. Drops are queued on your computer and retried if the connection fails.
+Keep RuneLite's core **Loot Tracker** plugin enabled for raid and chest loot. A warning appears in the feed if it is inactive. Drops are queued on your computer and retried if the connection fails. Published capture rules refresh while you play.
 
 To stop logging your drops, untick **Enable Drop Logging**. You can still read the clan feed.
 
@@ -110,7 +111,9 @@ Members with a high CA tier get a slayer helmet next to their name in chat:
 
 ## 4. Announcements
 
-After membership is confirmed, the bell tab shows staff announcements, newest first. A red dot marks an unread post. The `[Final Boss]` welcome appears once per client session.
+After membership is confirmed, the bell tab shows staff announcements, newest first. A red dot marks an unread post. The single login line shows a current clan headline or the usual welcome. Event times supplied as Discord timestamps display in your local time zone.
+
+For a clan event, turn on **Show keyword**. When staff publish a keyword it appears above chat. Hold Alt to move or resize it. The overlay works with screenshots switched off. If you enable screenshots separately, they include the visible overlay. The keyword disappears when staff clear it and the plugin refreshes.
 
 ## Settings and defaults
 
@@ -119,6 +122,7 @@ RuneLite settings, search **Final Boss**, then the cog icon.
 | Setting | Default |
 |---|---|
 | Chat message color (the plugin's own chat lines) | Purple |
+| Show keyword | Off |
 | Enable Drop Logging | On |
 | Valuable drop threshold | 1,000,000 GP; cannot be set lower |
 | Rare drop threshold | 1 in 250; cannot be set more common |

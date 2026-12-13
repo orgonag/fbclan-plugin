@@ -2,6 +2,7 @@ package com.github.orgonag.fbclan.ui;
 
 import com.github.orgonag.fbclan.clan.ClanContent.Announcement;
 import com.github.orgonag.fbclan.clan.ClanContent;
+import com.github.orgonag.fbclan.core.Chat;
 import java.util.List;
 import java.util.concurrent.ScheduledExecutorService;
 import javax.inject.Inject;
@@ -79,13 +80,13 @@ public class AnnouncementsTab extends Tab
                 }
                 if (!a.getTitle().isEmpty())
                 {
-                    JTextArea title = Theme.wrap(a.getTitle(), Theme.ACCENT_HI);
+                    JTextArea title = Theme.wrap(Chat.localTimes(a.getTitle()), Theme.ACCENT_HI);
                     title.setFont(FontManager.getRunescapeBoldFont());
                     card.add(title);
                 }
                 if (!a.getBody().isEmpty())
                 {
-                    JTextArea body = Theme.wrap(a.getBody(), Theme.SOFT);
+                    JTextArea body = Theme.wrap(Chat.localTimes(a.getBody()), Theme.SOFT);
                     body.setFont(FontManager.getRunescapeFont());
                     card.add(body);
                 }

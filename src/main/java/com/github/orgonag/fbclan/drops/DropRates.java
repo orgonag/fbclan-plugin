@@ -18,11 +18,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalDouble;
+import java.util.Set;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import lombok.Value;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.ItemComposition;
+import net.runelite.api.gameval.ItemID;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.game.ItemVariationMapping;
 
@@ -41,6 +43,13 @@ import net.runelite.client.game.ItemVariationMapping;
 public class DropRates
 {
     private static final String RESOURCE = "/com/github/orgonag/fbclan/npc_drops.json";
+    // These reward chests have no pet entries in the bundled NPC tables.
+    private static final Map<String, Integer> CHEST_PETS = Map.of(
+        "Chambers of Xeric", ItemID.OLMPET,
+        "Theatre of Blood", ItemID.VERZIKPET,
+        "Tombs of Amascut", ItemID.WARDENPET_TUMEKEN,
+        DropRules.GAUNTLET, ItemID.GAUNTLETPET,
+        DropRules.CORRUPTED_GAUNTLET, ItemID.GAUNTLETPET);
 
     private final ItemManager itemManager;
     private final Gson gson;
@@ -89,6 +98,19 @@ public class DropRates
             new Drop(25859, 1, 1, 1.0 / 400), new Drop(23956, 1, 1, 1.0 / 50), new Drop(4207, 1, 1, 1.0 / 50)));
         bySource = table;
         log.info("Loaded drop rates for {} sources", table.size());
+    }
+
+    // Display only. A duplicate message identifies no item, so require a unique pet for this source.
+    public int petForSource(String source, Set<Integer> petIds)
+    {
+        int match = CHEST_PETS.getOrDefault(source, 0);
+        for (Drop drop : bySource.getOrDefault(source, Collections.emptyList()))
+        {
+            if (!petIds.contains(drop.itemId)) continue;
+            if (match != 0 && match != drop.itemId) return 0;
+            match = drop.itemId;
+        }
+        return petIds.contains(match) ? match : 0;
     }
 
     // Probability (0..1) that one kill/completion of `source` yields this

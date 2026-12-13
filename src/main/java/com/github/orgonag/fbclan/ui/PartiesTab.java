@@ -26,6 +26,7 @@ import javax.inject.Singleton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import net.runelite.client.game.ItemManager;
@@ -128,6 +129,8 @@ public class PartiesTab extends Tab
     // `target` = the post to edit, or null to host a new one.
     private void openWizard(Party target)
     {
+        Session session = clan.snapshot();
+        if (!clan.current(session)) return;
         String id = target == null ? null : target.getId();
         if (wizard != null && wizard.isOpen())
         {
@@ -140,8 +143,12 @@ public class PartiesTab extends Tab
             // save the wrong thing; start over for this one.
             wizard.close();
         }
-        wizard = new HostWizard(SwingUtilities.getWindowAncestor(this), killcounts, target, limits(board.mine(), id),
-            p -> partyCard(p, false), this::submit);
+        Party initial = target == null ? api.lastSetup(session) : target;
+        wizard = new HostWizard(SwingUtilities.getWindowAncestor(this), killcounts, initial, limits(board.mine(), id),
+            p -> partyCard(p, false), w -> {
+                if (clan.current(session)) submit(w);
+                else w.close();
+            });
         wizard.setBusy(board.isBusy());
         wizard.setWorld(board.world());
     }
@@ -160,6 +167,11 @@ public class PartiesTab extends Tab
         return new WhenPicker.Limits(asapTaken, scheduled >= Party.MAX_SCHEDULED);
     }
 
+    private boolean stillListed(Party post)
+    {
+        return board.parties().stream().anyMatch(p -> p.getId().equals(post.getId()) && p.getVersion() == post.getVersion());
+    }
+
     // From the wizard's Post/Save. Result: null closes it, else the error shows in it.
     private void submit(HostWizard w)
     {
@@ -172,8 +184,7 @@ public class PartiesTab extends Tab
         try
         {
             Party party = w.build(rsn, board.world());
-            if (party.getId() != null && board.parties().stream().noneMatch(p ->
-                p.getId().equals(party.getId()) && p.getVersion() == party.getVersion()))
+            if (party.getId() != null && !stillListed(party))
             {
                 w.showError("This post changed or closed. Check the board and reopen it before editing.");
                 return;
@@ -282,7 +293,7 @@ public class PartiesTab extends Tab
         JLabel start = LfgUi.start(p);
         if (start != null) card.add(start);
         card.add(Theme.seats(p.memberCount(), p.getCapacity()));
-        meta(card, p);
+        meta(card, p, interactive);
         body(card, p);
         List<Applicant> accepted = p.accepted();
         if (!accepted.isEmpty())
@@ -316,7 +327,7 @@ public class PartiesTab extends Tab
         JLabel start = LfgUi.start(p);
         if (start != null) card.add(start);
         card.add(Theme.seats(p.memberCount(), p.getCapacity()));
-        meta(card, p);
+        meta(card, p, true);
         body(card, p);
         List<Applicant> pending = p.pending();
         List<Applicant> accepted = p.accepted();
@@ -335,13 +346,35 @@ public class PartiesTab extends Tab
         Btn edit = Theme.button("Edit", Btn.Kind.GHOST, () -> openWizard(p));
         edit.setEnabled(!board.isBusy() && clan.canUpload() && config.enableLfg());
         card.add(LfgUi.pair(edit,
-            Theme.button("Cancel post", Btn.Kind.DANGER, () -> run(s -> api.disband(s, p.getId()), "Couldn't cancel — try again."))));
+            Theme.button("Cancel post", Btn.Kind.DANGER, () -> cancel(p))));
         return card;
     }
 
-    // Loot rule, min KC, learner/teacher.
-    private static void meta(JPanel card, Party p)
+    static String cancelPrompt(Party post)
     {
+        int players = post.pending().size() + post.memberCount() - 1;
+        // A player may have joined since the last poll, even on an empty card.
+        String prompt = "Cancel your " + post.title() + " party (" + PartyBoard.when(post.getScheduledFor()) + ")?";
+        return players == 0 ? prompt : prompt + "\n" + players
+            + (players == 1 ? " other player is" : " other players are") + " signed up or waiting.";
+    }
+
+    private void cancel(Party post)
+    {
+        Session session = clan.snapshot();
+        if (!clan.current(session) || !post.isHostedBy(session.getRsn())) return;
+        String[] choices = {"Keep party", "Cancel party"};
+        if (JOptionPane.showOptionDialog(this, cancelPrompt(post), "Final Boss", JOptionPane.DEFAULT_OPTION,
+            JOptionPane.WARNING_MESSAGE, null, choices, choices[0]) != 1) return;
+        if (!clan.current(session)) return;
+        run(s -> s == session && stillListed(post) ? api.disband(s, post.getId())
+            : "This party changed. Check the board before cancelling.", "Couldn't cancel — try again.");
+    }
+
+    // Loot rule, min KC, learner/teacher.
+    private static void meta(JPanel card, Party p, boolean showWorld)
+    {
+        if (showWorld) LfgUi.world(card, p.getWorld());
         List<String> meta = new ArrayList<>();
         meta.add("Loot: " + p.getLootRule().getDisplayName());
         if (p.getMinKc() > 0) meta.add(p.getMinKc() + "+ KC");

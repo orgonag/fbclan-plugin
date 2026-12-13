@@ -41,6 +41,7 @@ final class FormedCard
         JLabel when = Theme.text("Formed " + Theme.timeAgo(f.getFormedAt()) + " · hosted by " + f.getHostRsn()
             + (f.getScheduledFor() == null ? "" : " · for " + LfgUi.day(f.getScheduledFor())), Theme.SUB);
         card.add(LfgUi.head(items, f.getActivity(), f.title(), when, f.getMembers().size() + "/" + f.getCapacity()));
+        LfgUi.world(card, f.getWorld());
         for (FormedParty.Member m : f.getMembers())
         {
             boolean me = !m.isAddedByHost() && Names.same(m.getRsn(), rsn);

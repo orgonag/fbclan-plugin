@@ -58,8 +58,8 @@ public class PartyNotifier
     // The player's own leaves (party id) and kicks (party id + name).
     private final Set<String> selfLeft = new HashSet<>();
     private final Set<String> kicked = new HashSet<>();
-    // Scheduled parties already announced as starting soon / unfilled.
-    private final Set<String> startingSoon = new HashSet<>();
+    // Keep only delivered, imminent reminders across reconnects, scoped to the character.
+    private final Map<String, Instant> startingSoon = new HashMap<>();
     private final Set<String> unfilled = new HashSet<>();
     // ASAP members of the player's own posts (party id + name).
     private final Set<String> seenOnline = new HashSet<>();
@@ -76,8 +76,7 @@ public class PartyNotifier
         this.notifier = notifier;
     }
 
-    // Board stopped (logout, profile change, LFG off): forget everything and
-    // drop lines still waiting for the chatbox.
+    // Board stopped: forget the snapshot and drop queued chat lines.
     public synchronized void reset()
     {
         generation++;
@@ -87,7 +86,6 @@ public class PartyNotifier
         primed = false;
         selfLeft.clear();
         kicked.clear();
-        startingSoon.clear();
         unfilled.clear();
         seenOnline.clear();
         missingSince.clear();
@@ -113,9 +111,10 @@ public class PartyNotifier
 
     // Executor, after each successful fetch. `online`: normalized names in
     // clan chat, empty when the client can't tell.
-    void onSnapshot(List<Party> now, List<FormedParty> formedNow, String rsn, Set<String> online)
+    void onSnapshot(List<Party> now, List<FormedParty> formedNow, Session session, Set<String> online)
     {
-        if (rsn == null) return;
+        if (!clan.current(session)) return;
+        String rsn = session.getRsn();
         Map<String, Party> nowById = new HashMap<>();
         for (Party p : now)
         {
@@ -138,7 +137,6 @@ public class PartyNotifier
                 diff(previous, nowById, rsn, formedFrom, reopened, messages);
                 newPosts(previous, now, reopened, announcements);
                 reopenLines(reopened, nowById, rsn, messages);
-                reminders(now, rsn, messages);
                 offline(now, rsn, online, messages);
                 for (FormedParty f : formedNow)
                 {
@@ -151,9 +149,7 @@ public class PartyNotifier
             }
             else
             {
-                // First poll after login: remember what already qualifies so
-                // nothing is replayed on every login.
-                reminders(now, rsn, new ArrayList<>());
+                // Establish the baseline without replaying earlier activity.
                 offline(now, rsn, online, new ArrayList<>());
             }
             // This snapshot already reflects every recorded leave/kick.
@@ -162,11 +158,13 @@ public class PartyNotifier
             previous = nowById;
             previousFormed = formedIds;
             previousFormedFrom = formedFrom;
+            reminders(now, session, messages);
             primed = true;
         }
-        messages.forEach(this::deliver);
+        if (!clan.current(session)) return;
+        messages.forEach(message -> deliver(session, message));
         // A sub-option of chat notifications: off there means no LFG chat lines at all.
-        if (config.lfgPartyNotifications() && config.lfgNewPostAnnouncements()) announcements.forEach(this::chat);
+        if (config.lfgPartyNotifications() && config.lfgNewPostAnnouncements()) announcements.forEach(message -> chat(session, message));
     }
 
     // Posts that appeared since the last poll, the player's own included
@@ -373,28 +371,52 @@ public class PartyNotifier
 
     // Scheduled parties: "starts in N min" to the host and accepted
     // members, and one "didn't fill" to the host once the time passes.
-    private void reminders(List<Party> now, String rsn, List<String> out)
+    private void reminders(List<Party> now, Session session, List<String> out)
     {
         Instant t = Instant.now();
+        Instant cutoff = t.plus(Duration.ofMinutes(15));
+        startingSoon.values().removeIf(at -> !at.isAfter(t));
         for (Party p : now)
         {
             if (!p.isScheduled()) continue;
-            boolean host = p.isHostedBy(rsn);
-            Party.Applicant mine = p.applicantFor(rsn);
+            boolean host = p.isHostedBy(session.getRsn());
+            Party.Applicant mine = p.applicantFor(session.getRsn());
             boolean in = host || (mine != null && mine.isAccepted());
-            long minutes = Duration.between(t, p.getScheduledFor()).toMinutes();
+            Instant start = p.getScheduledFor();
             // Keyed by the start time too, so a moved party reminds again.
-            String key = p.getId() + "@" + p.getScheduledFor();
-            if (in && minutes >= 0 && minutes <= 15 && startingSoon.add(key))
+            String key = p.getId() + "@" + start;
+            String reminder = session.getProfile() + "|" + key;
+            if (in && start.isAfter(t) && !start.isAfter(cutoff) && !startingSoon.containsKey(reminder)
+                && (config.lfgPartyNotifications() || config.lfgDesktopNotifications()))
             {
-                out.add((host ? "Your " : p.getHostRsn() + "'s ") + p.title() + " party starts in " + Math.max(1, minutes) + " min"
-                    + world(p.getWorld()) + ".");
+                whenLoggedIn(session, () -> remind(p, host, reminder));
             }
-            if (host && t.isAfter(p.getScheduledFor()) && !p.isFull() && unfilled.add(key))
+            // An already missed start on login is only a baseline.
+            if (host && !start.isAfter(t) && !p.isFull() && unfilled.add(key) && primed)
             {
                 out.add("Your " + p.title() + " party didn't fill by its start time. Edit the time or cancel it.");
             }
         }
+    }
+
+    // A logout can discard queued lines. Only count reminders ready for delivery
+    // from the latest snapshot, so a reconnect can still show a missed one.
+    private void remind(Party party, boolean host, String key)
+    {
+        boolean chat = config.lfgPartyNotifications();
+        boolean desktop = config.lfgDesktopNotifications();
+        Instant now = Instant.now();
+        Instant start = party.getScheduledFor();
+        if ((!chat && !desktop) || !start.isAfter(now)) return;
+        synchronized (this)
+        {
+            if (previous.get(party.getId()) != party || startingSoon.putIfAbsent(key, start) != null) return;
+        }
+        long minutes = Duration.between(now, start).plusSeconds(59).toMinutes();
+        String message = (host ? "Your " : party.getHostRsn() + "'s ") + party.title() + " party starts in "
+            + Math.max(1, minutes) + " min" + world(party.getWorld()) + ".";
+        if (chat) print(message);
+        if (desktop) notifier.notify("Final Boss LFG: " + message);
     }
 
     private static String world(Integer world)
@@ -402,25 +424,34 @@ public class PartyNotifier
         return world == null ? "" : " (World " + world + ")";
     }
 
-    private void deliver(String message)
+    private void deliver(Session session, String message)
     {
-        if (config.lfgPartyNotifications()) chat(message);
+        if (config.lfgPartyNotifications()) chat(session, message);
         if (config.lfgDesktopNotifications())
         {
             notifier.notify("Final Boss LFG: " + message);
         }
     }
 
-    private void chat(String message)
+    private void chat(Session session, String message)
     {
-        Session session = clan.snapshot();
+        whenLoggedIn(session, () -> print(message));
+    }
+
+    private void print(String message)
+    {
+        client.addChatMessage(ChatMessageType.GAMEMESSAGE, "", Chat.colored(config.chatColor(), "[LFG] " + message), null);
+    }
+
+    private void whenLoggedIn(Session session, Runnable action)
+    {
         long captured = generation;
         clientThread.invokeLater(() -> {
             if (captured != generation || !clan.current(session)) return true;
             GameState state = client.getGameState();
             // Mid-teleport or hop: hold the line until the chatbox is back.
             if (state == GameState.LOADING || state == GameState.HOPPING || state == GameState.CONNECTION_LOST) return false;
-            if (state == GameState.LOGGED_IN) client.addChatMessage(ChatMessageType.GAMEMESSAGE, "", Chat.colored(config.chatColor(), "[LFG] " + message), null);
+            if (state == GameState.LOGGED_IN) action.run();
             return true;
         });
     }

@@ -11,6 +11,7 @@ import java.awt.FlowLayout;
 import java.awt.Graphics2D;
 import java.awt.Graphics;
 import java.awt.Window;
+import java.awt.event.ItemEvent;
 import java.text.ParseException;
 import java.time.Instant;
 import java.util.Arrays;
@@ -79,27 +80,40 @@ class HostWizard
     private int world;
     private boolean busy;
     private boolean rebuilding;
+    private boolean restored;
 
-    // `editing` = the party to edit, or null to host a new one.
-    HostWizard(Window owner, Killcounts killcounts, Party editing, WhenPicker.Limits limits, Function<Party, JComponent> preview, Consumer<HostWizard> onSubmit)
+    // A saved setup has no post ID. Only an edit inherits its schedule.
+    HostWizard(Window owner, Killcounts killcounts, Party initial, WhenPicker.Limits limits, Function<Party, JComponent> preview, Consumer<HostWizard> onSubmit)
     {
         this.killcounts = killcounts;
-        this.editingId = editing == null ? null : editing.getId();
-        this.editingVersion = editing == null ? 0 : editing.getVersion();
+        this.editingId = initial == null ? null : initial.getId();
+        this.editingVersion = editingId == null ? 0 : initial.getVersion();
         this.preview = preview;
         this.onSubmit = onSubmit;
-        this.when = new WhenPicker(editing, limits);
+        this.when = new WhenPicker(editingId == null ? null : initial, limits);
 
-        // Only the activity changes what step 1 shows; later steps rebuild on
-        // entry. A new post starts at the activity's usual party size.
-        activityBox.addActionListener(e -> {
-            if (editingId == null && !rebuilding) sizeSpinner.setValue(activity().defaultPartySize());
-            rebuild();
-        });
-        if (editingId == null) sizeSpinner.setValue(activity().defaultPartySize());
         descField.setToolTipText("Optional description (max " + Party.MAX_DESCRIPTION + " chars)");
         Theme.onEdit(descField, this::described);
-        if (editing != null) populate(editing);
+        if (initial == null) sizeSpinner.setValue(activity().defaultPartySize());
+        else populate(initial);
+        restored = initial != null && editingId == null;
+        activityBox.addItemListener(e -> {
+            if (e.getStateChange() != ItemEvent.SELECTED) return;
+            if (editingId == null) sizeSpinner.setValue(activity().defaultPartySize());
+            if (restored)
+            {
+                // Don't apply another boss's requirements to a quick post.
+                restored = false;
+                hardModeBox.setSelected(false);
+                invocationSpinner.setValue(150);
+                loot.set(LootRule.SPLIT);
+                minKcSpinner.setValue(0);
+                runType.set("Normal");
+                hostRoleBox.removeAllItems();
+                coxCounts.clear();
+            }
+            rebuild();
+        });
 
         JPanel top = Theme.stack(8);
         top.setBorder(BorderFactory.createEmptyBorder(12, 14, 6, 14));
@@ -325,6 +339,12 @@ class HostWizard
         }
         if (activity.usesInvocation()) stepBody.add(Theme.labeled("Invocation", invocationSpinner));
         stepBody.add(Theme.labeled("Party size", sizeSpinner));
+        if (restored)
+        {
+            int kc = (Integer) minKcSpinner.getValue();
+            stepBody.add(Theme.text("Last setup · " + loot.value() + (kc > 0 ? " · " + kc + "+ KC" : "")
+                + (activity.isRaid() ? " · " + runType.value() : ""), Theme.SUB));
+        }
         stepBody.add(when);
         when.summarize();
     }
@@ -422,7 +442,7 @@ class HostWizard
         }
     }
 
-    // Fill from an existing party (Edit).
+    // Fill from an existing post or the last successful setup.
     private void populate(Party p)
     {
         activityBox.setSelectedItem(p.getActivity());

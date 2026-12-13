@@ -9,11 +9,13 @@ import com.github.orgonag.fbclan.core.Supabase;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import lombok.Value;
@@ -24,7 +26,7 @@ import net.runelite.client.callback.ClientThread;
 
 /**
  * Clan-curated, read-only content: announcements, the once-per-session
- * welcome message, and the notable and ignored item lists. All live in
+ * welcome message, event keyword, and notable and ignored item lists. All live in
  * Supabase tables written solely by the clan's sheet-sync script; the
  * plugin only reads them. Fetches run on the executor and fail soft,
  * keeping the previous value.
@@ -59,7 +61,13 @@ public class ClanContent
     {
         boolean notableLoaded;
         boolean ignoredLoaded;
+        long nextRules;
+        long nextKeyword;
+        volatile Session keywordOwner;
+        volatile String keyword = "";
         String welcome;
+        String headline;
+        Instant newsUntil;
         volatile boolean greeted;
     }
 
@@ -90,6 +98,12 @@ public class ClanContent
         activation = new Activation();
     }
 
+    String keyword(Session session)
+    {
+        Activation state = activation;
+        return state.keywordOwner == session && clan.current(session) && config.showKeyword() ? state.keyword : "";
+    }
+
     // ------------------------------------------------------------ fetches
 
     // The tab keeps its rendered list on failure. Only a successful empty result clears it.
@@ -111,32 +125,48 @@ public class ClanContent
         return out;
     }
 
-    // Workers only. Startup, verification and the drop feed can overlap.
-    public synchronized void loadMissing()
+    // Workers only. Startup and verification can overlap.
+    public void loadMissing()
+    {
+        load(false);
+    }
+
+    // Only active members poll, including when the sidebar is closed.
+    public void refresh()
+    {
+        load(true);
+    }
+
+    private synchronized void load(boolean refresh)
     {
         Activation state = activation;
-        if (!state.ignoredLoaded)
+        Session session = clan.snapshot();
+        if (refresh && !clan.current(session)) return;
+        long now = System.currentTimeMillis();
+        boolean rulesDue = now >= state.nextRules;
+        if (rulesDue) state.nextRules = now + TimeUnit.MINUTES.toMillis(15);
+        if (rulesDue || !refresh && !state.ignoredLoaded)
         {
             Set<String> names = loadNames("ignored_items");
-            if (names != null)
+            if (names != null && state == activation)
             {
                 ignoredItems = names;
                 state.ignoredLoaded = true;
             }
         }
-        if (!state.notableLoaded)
+        if (rulesDue || !refresh && !state.notableLoaded)
         {
             Set<String> names = loadNames("notable_items");
-            if (names != null)
+            if (names != null && state == activation)
             {
                 notableItems = names;
                 state.notableLoaded = true;
             }
         }
-        Session session = clan.snapshot();
-        if (state != activation || !clan.current(session) || state.greeted) return;
-        if (state.welcome == null) state.welcome = loadWelcome();
-        if (state.welcome != null && !state.welcome.isEmpty())
+        if (state != activation || !clan.current(session)) return;
+        boolean keywordDue = config.showKeyword() && (state.keywordOwner != session || now >= state.nextKeyword);
+        if (keywordDue || state.welcome == null && now >= state.nextKeyword) loadWelcome(state, session, keywordDue);
+        if (!state.greeted && state.welcome != null && (!state.welcome.isEmpty() || !state.headline.isEmpty()))
             clientThread.invokeLater(() -> greet(state, session));
     }
 
@@ -160,16 +190,36 @@ public class ClanContent
         return Collections.unmodifiableSet(names);
     }
 
-    private String loadWelcome()
+    private void loadWelcome(Activation state, Session session, boolean keywordDue)
     {
-        JsonArray rows = db.getOrNull("welcome_message", "select=message&id=eq.1&limit=1");
-        if (rows == null) return null;
-        // Remote text printed into the chatbox: strip anything that could
-        // read as chat markup, collapse whitespace, cap the length.
-        String raw = rows.size() == 0 ? "" : Supabase.str(rows.get(0).getAsJsonObject(), "message");
-        String clean = raw.replaceAll("<[^>]*>", "").replace("<", "").replace(">", "")
+        state.nextKeyword = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(5);
+        String columns = "message,news_headline,news_until" + (keywordDue ? ",event_keyword" : "");
+        JsonArray rows = db.getOrNull("welcome_message", "select=" + columns + "&id=eq.1&limit=1");
+        if (state != activation || !clan.current(session)) return;
+        if (keywordDue)
+        {
+            if (state.keywordOwner != session) state.keyword = "";
+            state.keywordOwner = session;
+            if (rows != null)
+            {
+                String keyword = rows.size() == 0 ? "" : Supabase.str(rows.get(0).getAsJsonObject(), "event_keyword").trim();
+                state.keyword = keyword.matches("[A-Za-z0-9 _-]{0,32}") ? keyword : "";
+            }
+        }
+        // A server without the keyword column can still provide a greeting.
+        if (state.welcome != null) return;
+        if (rows == null) rows = db.getOrNull("welcome_message", "select=message&id=eq.1&limit=1");
+        if (rows == null || state != activation || !clan.current(session)) return;
+        JsonObject row = rows.size() == 0 ? new JsonObject() : rows.get(0).getAsJsonObject();
+        state.welcome = cap(chatText(Supabase.str(row, "message")), MAX_WELCOME);
+        state.headline = chatText(Supabase.str(row, "news_headline"));
+        state.newsUntil = Supabase.instant(row, "news_until", Instant.EPOCH);
+    }
+
+    private static String chatText(String raw)
+    {
+        return Chat.localTimes(raw).replaceAll("<[^>]*>", "").replace("<", "").replace(">", "")
             .replaceAll("\\s+", " ").trim();
-        return cap(clean, MAX_WELCOME);
     }
 
     // ------------------------------------------------------------ welcome
@@ -182,9 +232,14 @@ public class ClanContent
         if (gs == GameState.LOADING || gs == GameState.HOPPING || gs == GameState.CONNECTION_LOST) return false;
         if (gs != GameState.LOGGED_IN) return true;
         state.greeted = true;
+        // Loading or hopping can keep a queued greeting past an event deadline.
+        String line = state.welcome;
+        if (!state.headline.isEmpty() && state.newsUntil.isAfter(Instant.now()))
+            line = state.headline.length() <= 150 ? state.headline : "New clan news. Open the bell for details.";
+        if (line.isEmpty()) return true;
         // Keep our own line out of the pet matcher.
         client.addChatMessage(ChatMessageType.GAMEMESSAGE, "",
-            Chat.colored(config.chatColor(), "[Final Boss] " + state.welcome), null, false);
+            Chat.colored(config.chatColor(), "[Final Boss] " + line), null, false);
         return true;
     }
 

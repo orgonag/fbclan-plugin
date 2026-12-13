@@ -225,7 +225,7 @@ public class PartyBoard
                 refreshError = null;
                 parties = fetched.getParties();
                 formed = fetched.getFormed();
-                notifications.onSnapshot(parties, formed, session.getRsn(), online);
+                notifications.onSnapshot(parties, formed, session, online);
             }
         }
         listener.onChanged();

@@ -233,25 +233,41 @@ public class Party
         return (free > 0 && open.size() > free ? free + " of " : "") + Role.summarize(open);
     }
 
-    // The create/edit payload. The server owns id, host and timestamps.
-    public JsonObject toJson()
+    // Only reusable requirements belong in the character's saved setup.
+    JsonObject setup()
     {
         JsonObject d = new JsonObject();
         d.addProperty("activity", activity.key());
         d.addProperty("hard_mode", hardMode);
         d.addProperty("invocation", invocation);
         d.addProperty("capacity", capacity);
-        d.addProperty("description", Names.sanitize(description, MAX_DESCRIPTION));
-        d.addProperty("world", world);
         d.addProperty("min_kc", Math.max(0, minKc));
         d.addProperty("loot_rule", (lootRule == null ? LootRule.SPLIT : lootRule).name());
         d.addProperty("required_roles", Role.encode(requiredRoles));
         d.addProperty("host_role", hostRole == null ? null : hostRole.key());
         d.addProperty("learner", learner);
         d.addProperty("teacher", teacher);
+        return d;
+    }
+
+    // The create/edit payload. The server owns id, host and timestamps.
+    public JsonObject toJson()
+    {
+        JsonObject d = setup();
+        d.addProperty("description", Names.sanitize(description, MAX_DESCRIPTION));
+        d.addProperty("world", world);
         // Always sent (JSON null = ASAP) so an edit can switch back.
         d.addProperty("scheduled_for", scheduledFor == null ? null : scheduledFor.toString());
         return d;
+    }
+
+    static Party fromSetup(JsonObject row)
+    {
+        Activity activity = Activity.fromKey(Supabase.str(row, "activity"));
+        int size = Supabase.intOr(row, "capacity", 0);
+        if (activity == null || size < activity.minSize() || size > activity.getMaxPartySize()) return null;
+        Party p = requirements(row, activity, size).applicants(Collections.emptyList()).build();
+        return p.invocation <= MAX_INVOCATION && p.invocation >= 0 && p.minKc <= 100_000 && p.setup().equals(row) ? p : null;
     }
 
     // Tolerates missing optional columns; null when unusable.
@@ -277,20 +293,28 @@ public class Party
                 }
             }
         }
-        return Party.builder()
+        return requirements(row, activity, capacity)
             .id(Supabase.str(row, "id"))
             .version(Supabase.longOr(row, "version", 1))
             .hostRsn(host)
-            .activity(activity)
-            .hardMode(Supabase.bool(row, "hard_mode"))
-            .invocation(Supabase.intOr(row, "invocation", 0))
-            .capacity(capacity)
             // The server tags `description` with the start time for old
             // clients and sends the real text as `note`.
             .description(Supabase.has(row, "note") ? Supabase.str(row, "note") : null)
             .scheduledFor(Supabase.instant(row, "scheduled_for", null))
             .expiresAt(Supabase.instant(row, "expires_at", null))
             .world(Supabase.intOrNull(row, "world"))
+            .createdAt(Supabase.instant(row, "created_at", Instant.now()))
+            .applicants(Collections.unmodifiableList(applicants))
+            .build();
+    }
+
+    private static PartyBuilder requirements(JsonObject row, Activity activity, int capacity)
+    {
+        return Party.builder()
+            .activity(activity)
+            .hardMode(Supabase.bool(row, "hard_mode"))
+            .invocation(Supabase.intOr(row, "invocation", 0))
+            .capacity(capacity)
             .minKc(Supabase.intOr(row, "min_kc", 0))
             .lootRule(LootRule.fromKey(Supabase.str(row, "loot_rule")))
             // ToB seats follow the size, as on the server; the stored string may
@@ -300,9 +324,6 @@ public class Party
                 : Role.decode(Supabase.str(row, "required_roles")))
             .hostRole(Role.fromKey(Supabase.str(row, "host_role")))
             .learner(Supabase.bool(row, "learner"))
-            .teacher(Supabase.bool(row, "teacher"))
-            .createdAt(Supabase.instant(row, "created_at", Instant.now()))
-            .applicants(Collections.unmodifiableList(applicants))
-            .build();
+            .teacher(Supabase.bool(row, "teacher"));
     }
 }

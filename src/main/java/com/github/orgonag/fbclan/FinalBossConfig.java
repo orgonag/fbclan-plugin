@@ -36,6 +36,17 @@ public interface FinalBossConfig extends Config
         return Chat.DEFAULT;
     }
 
+    @ConfigItem(
+        keyName = "showKeyword",
+        name = "Show keyword",
+        description = "Show the current clan event keyword above chat. Hold Alt to move or resize it.",
+        position = 1
+    )
+    default boolean showKeyword()
+    {
+        return false;
+    }
+
     // ------------------------------------------------------------ drops
 
     @ConfigItem(

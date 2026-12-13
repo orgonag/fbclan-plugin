@@ -1,6 +1,7 @@
 package com.github.orgonag.fbclan;
 
 import com.github.orgonag.fbclan.clan.ClanContent;
+import com.github.orgonag.fbclan.clan.KeywordOverlay;
 import com.github.orgonag.fbclan.core.Clan;
 import com.github.orgonag.fbclan.core.Session;
 import com.github.orgonag.fbclan.drops.DropLogger;
@@ -21,6 +22,7 @@ import java.util.concurrent.TimeUnit;
 import javax.inject.Inject;
 import javax.swing.SwingUtilities;
 import net.runelite.api.Client;
+import net.runelite.api.Constants;
 import net.runelite.api.GameState;
 import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.GameTick;
@@ -38,6 +40,7 @@ import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.loottracker.LootReceived;
 import net.runelite.client.ui.ClientToolbar;
 import net.runelite.client.ui.NavigationButton;
+import net.runelite.client.ui.overlay.OverlayManager;
 import net.runelite.client.ui.overlay.infobox.InfoBoxManager;
 import net.runelite.client.util.ImageUtil;
 import net.runelite.http.api.loottracker.LootRecordType;
@@ -62,6 +65,7 @@ public class FinalBossPlugin extends Plugin
     @Inject private ClientThread clientThread;
     @Inject private ClientToolbar toolbar;
     @Inject private InfoBoxManager infoBoxes;
+    @Inject private OverlayManager overlays;
     @Inject private ScheduledExecutorService executor;
     @Inject private FinalBossConfig config;
     @Inject private Clan clan;
@@ -79,6 +83,7 @@ public class FinalBossPlugin extends Plugin
 
     private NavigationButton navButton;
     private BoardInfoBox boardInfoBox;
+    private KeywordOverlay keyword;
     private ScheduledFuture<?> dropRefresh;
 
     @Provides
@@ -144,6 +149,8 @@ public class FinalBossPlugin extends Plugin
         parties.start();
         if (dropRefresh == null)
         {
+            keyword = new KeywordOverlay(this, content, session);
+            overlays.add(keyword);
             dropRefresh = executor.scheduleAtFixedRate(() -> SwingUtilities.invokeLater(() -> {
                 if (clan.current(session)) sidebar.refreshDropsIfVisible();
             }), 60, 60, TimeUnit.SECONDS);
@@ -179,6 +186,8 @@ public class FinalBossPlugin extends Plugin
         stopParties();
         if (dropRefresh != null)
         {
+            overlays.remove(keyword);
+            keyword = null;
             dropRefresh.cancel(true);
             dropRefresh = null;
         }
@@ -221,12 +230,15 @@ public class FinalBossPlugin extends Plugin
     @Subscribe
     public void onConfigChanged(ConfigChanged event)
     {
-        // Only two settings start or stop something; the rest are read when
-        // used. (Restarting on any change would wipe a half-filled LFG form.)
+        // Don't restart the whole plugin and lose half-filled party forms.
         if (!"finalboss".equals(event.getGroup())) return;
         if ("enableChatBadges".equals(event.getKey()))
         {
             if (clan.isVerified()) loadBadges();
+        }
+        else if ("showKeyword".equals(event.getKey()) && config.showKeyword() && clan.isVerified())
+        {
+            executor.submit(content::refresh);
         }
         else if ("enableLfg".equals(event.getKey()))
         {
@@ -254,6 +266,10 @@ public class FinalBossPlugin extends Plugin
         if (client.getTickCount() % 50 == 0)
         {
             executor.submit(drops::flush);
+            // The content cache controls request intervals. Skip background refresh after five idle minutes.
+            if (clan.isVerified() && Math.min(client.getMouseIdleTicks(), client.getKeyboardIdleTicks())
+                < TimeUnit.MINUTES.toMillis(5) / Constants.CLIENT_TICK_LENGTH)
+                executor.submit(content::refresh);
         }
         // PBs and combat achievements every 30 minutes.
         if (client.getTickCount() % 3000 == 0)
