@@ -23,6 +23,9 @@ import javax.inject.Inject;
 import javax.inject.Singleton;
 import lombok.Value;
 import lombok.extern.slf4j.Slf4j;
+import net.runelite.api.Client;
+import net.runelite.api.EnumComposition;
+import net.runelite.api.EnumID;
 import net.runelite.api.ItemComposition;
 import net.runelite.api.gameval.ItemID;
 import net.runelite.client.game.ItemManager;
@@ -43,23 +46,29 @@ import net.runelite.client.game.ItemVariationMapping;
 public class DropRates
 {
     private static final String RESOURCE = "/com/github/orgonag/fbclan/npc_drops.json";
-    // These reward chests have no pet entries in the bundled NPC tables.
-    private static final Map<String, Integer> CHEST_PETS = Map.of(
+    // Exact Loot Tracker event names with a single possible pet absent from the NPC tables.
+    private static final Map<String, Integer> EVENT_PETS = Map.of(
         "Chambers of Xeric", ItemID.OLMPET,
         "Theatre of Blood", ItemID.VERZIKPET,
         "Tombs of Amascut", ItemID.WARDENPET_TUMEKEN,
+        "Reward cart (Wintertodt)", ItemID.PHOENIXPET,
+        "Supply crate (Wintertodt)", ItemID.PHOENIXPET,
+        "Reward pool (Tempoross)", ItemID.TEMPOROSSPET,
+        "Guardians of the Rift", ItemID.ABYSSALPET,
+        "Herbiboar", ItemID.HERBIBOARPET,
         DropRules.GAUNTLET, ItemID.GAUNTLETPET,
         DropRules.CORRUPTED_GAUNTLET, ItemID.GAUNTLETPET);
 
     private final ItemManager itemManager;
     private final Gson gson;
+    private PetCatalog pets;
     private volatile Map<String, Collection<Drop>> bySource = Collections.emptyMap();
 
     @Inject
     public DropRates(ItemManager itemManager, Gson gson)
     {
         this.itemManager = itemManager;
-        this.gson = gson; // Plugin Hub forbids fresh Gson instances; use the client's
+        this.gson = gson;
     }
 
     public void load()
@@ -100,10 +109,24 @@ public class DropRates
         log.info("Loaded drop rates for {} sources", table.size());
     }
 
-    // Display only. A duplicate message identifies no item, so require a unique pet for this source.
+    // Client thread only. Do not cache an unavailable enum during game startup.
+    public PetCatalog pets(Client client)
+    {
+        if (pets == null)
+        {
+            EnumComposition list = client.getEnum(EnumID.PETS);
+            int[] ids = list == null ? null : list.getIntVals();
+            if (ids == null || ids.length == 0) return null;
+            pets = new PetCatalog(ids, itemManager, this);
+        }
+        return pets;
+    }
+
+    // A duplicate message identifies no item, so require a unique pet for this source.
     public int petForSource(String source, Set<Integer> petIds)
     {
-        int match = CHEST_PETS.getOrDefault(source, 0);
+        if (source == null || petIds == null || petIds.isEmpty()) return 0;
+        int match = EVENT_PETS.getOrDefault(source, 0);
         for (Drop drop : bySource.getOrDefault(source, Collections.emptyList()))
         {
             if (!petIds.contains(drop.itemId)) continue;

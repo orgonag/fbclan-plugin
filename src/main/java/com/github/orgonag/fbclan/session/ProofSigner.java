@@ -19,7 +19,8 @@ import java.util.UUID;
 /** One in-memory login. Only the returned proofs go on the wire. */
 public final class ProofSigner
 {
-    private static final Set<String> WRITES = Set.of("fb_lfg", "fb_submit_drop", "fb_submit_pbs", "fb_submit_stats");
+    private static final Set<String> WRITES = Set.of("fb_lfg", "fb_submit_drop", "fb_submit_pbs", "fb_submit_stats",
+        "fb_submit_progress");
     private final transient SecureRandom random = new SecureRandom();
     private final transient PrivateKey privateKey;
     private final String publicKey;

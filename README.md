@@ -2,25 +2,34 @@
 
 An optional RuneLite side panel for the **Final Boss OSRS clan**. It makes it easier to find a group, share drops, see where you stand in the clan and catch announcements, all without leaving the game.
 
-| | Feature | What it does |
+[Illustrated guide](#illustrated-guide) · [Getting started](#getting-started) · [Settings and defaults](#settings-and-defaults)
+
+| Where | Feature | What it does |
 |---|---|---|
-| 1 | **LFG** | Post a party or apply to one. Posts stay up through logout and world hops. |
-| 2 | **Drop log** | Big drops and pets are logged for the clan automatically. Screenshots are optional. |
-| 3 | **PBs & leaderboards** | Clan rankings for XP, EHB, collection log, combat achievements, PBs and GP. |
-| 4 | **Announcements** | Clan news in the panel, plus a one-line welcome in chat when you log in. |
+| LFG tab | **[Looking for Group](#1-looking-for-group)** | Post a party or apply to one. Posts stay up through logout and world hops. |
+| Drops tab | **[Drop log](#2-drop-log)** | Big drops and pets are logged for the clan automatically. Screenshots are optional. |
+| PBs tab | **[PBs and leaderboards](#3-pbs-and-leaderboards)** | Clan rankings for XP, EHB, collection log, combat achievements, PBs and GP. |
+| Bell tab | **[Announcements](#4-announcements)** | Clan news and one greeting per plugin session. |
+| Settings | **[Progress history](#5-progress-history)** | Opt in to save your skill XP, boss kill counts and other supported progress over time. |
 
-Automatic clan uploads wait for membership confirmation. You can switch them off individually. Screenshots are off by default.
+**What you share by default**
 
-An illustrated version of this guide is at the [bottom of this page](#illustrated-guide).
+Once your clan membership is confirmed, Final Boss shares notable drops, personal bests, combat achievement points and your tier when available. The shared feeds and rankings are publicly readable. You can turn off each upload in settings.
+
+**New in this update**
+
+[Progress history](#5-progress-history) is **off by default**. Turn it on to save skill XP and boss kill counts in the clan’s private database. Depending on your other settings, it can also include ordinary loot, PB improvements, combat achievement points, new tasks and collection log unlocks. Screenshots have a separate switch and also default to off.
 
 ## Getting started
 
 1. In RuneLite open the **Plugin Hub** and search for **Final Boss**.
 2. Install it and log in on your clan character.
 3. Click the Final Boss icon in the RuneLite sidebar.
-4. The panel unlocks automatically when your logged-in character matches the clan's daily verified **Wise Old Man roster**. New members and name changes may need to wait for the next update. Discord is optional.
+4. The panel unlocks when your character matches the clan's daily **Wise Old Man** roster. You don't need to link Discord or create a separate clan account.
 
 If the check fails or you just joined the group, press **Retry** on the locked panel. Changing areas won’t repeat a failed check.
+
+**Changed your name?** Once Wise Old Man recognizes the new name under your existing player ID and the clan roster refreshes, your clan PBs, combat achievement points and saved progress follow you. Only current members appear on those rankings. If your name is missing, check the roster, then use **Retry** or log back in. The drop feed, weekly GP totals and parties still use the name recorded at the time. The **Mine** filter matches your current name, so older drops can be missing after a rename. Restart RuneLite to refresh cached combat achievement badges.
 
 ## 1. Looking for Group
 
@@ -56,24 +65,31 @@ Post a party or join one from inside RuneLite. Anyone who logs in later sees wha
 
 ## 2. Drop log
 
-A shared feed of the clan's notable loot. It is handy as a backup for clan events if nobody took a picture.
+The feed shows notable clan loot, including supported drops from special worlds. If an event requires a screenshot, follow the event rules even when the drop appears here.
 
-**What gets logged**
+**What appears in the shared feed**
 
 - **Valuable:** a single item worth 1,000,000 GP or more (GE price of one, not the stack, so rune and seed stacks don't count).
-- **Rare:** a known drop rate of 1 in 250 or rarer, and worth at least 100,000 GP.
-- **Pets**, with the pet's name when the client can tell which one it was.
+- **Rare drops** can qualify below 1M GP. By default, the odds must be 1 in 250 or rarer and the whole stack must be worth at least 100,000 GP.
+- **Pets**, including duplicates. If the game gives too little information, the drop stays visible as **Pet unidentified**.
 - **Notable items** picked by clan staff, such as untradeable uniques.
 
-Clue scrolls, long and curved bones, champion scrolls and keys are never logged by the value and rarity rules; the clan's notable list can override that. Items on the clan's **ignored** list (runes, seeds, bolts and the like) are never logged and never shown, whatever they are worth.
+Clue scrolls, long and curved bones, champion scrolls and keys are excluded from the value and rarity rules. Staff can add them to the notable list. Items on the clan's **ignored** list stay out of the feed regardless of value. [Optional progress history](#5-progress-history) can include ordinary loot, including ignored items.
 
 **Reading the feed**
 
-- **All** shows the latest 50 eligible clan drops. **Mine** loads the latest 50 for your character. **Rare+** and **Pets** filter the clan list. Use **Find** to search the loaded entries by player, item or source.
+- **All** shows the latest 50 eligible clan drops. **Mine** loads the latest 50 matching your current character name. Use **Find** to search the loaded entries by player, item or source.
+- **Rare+** filters the clan list to pets, drops worth at least 10M GP and drops with odds of 1 in 100 or rarer. **Pets** shows pets only. The thresholds in your settings control what you submit. They don’t filter other players’ drops.
 - The count, GP and **Clan top** cover all eligible clan drops in the last 24 hours, even on busy days. Hover over the totals for exact figures.
-- Click any drop for the date, UTC time and available screenshot. If staff remove a picture, the drop and its value stay in the log. Pet icons use the local game cache. For unnamed or duplicate pets, the log shows the sprite when the source identifies a single pet. A paw means the pet could not be identified.
+- Click any drop for the date, UTC time and available screenshot. If staff remove a picture, the drop and its value stay in the log.
 - The panel reports pending and confirmed drops separately from screenshots. A local save failure means the plugin could not queue that drop. Keep your own evidence in that case.
 - The feed refreshes every minute while the Drops tab is open.
+
+**How pets get their names**
+
+Final Boss waits briefly after your own pet message. It checks game notices, clan announcements about your character, and new followers or backpack pets. A nearby boss kill or reward can also identify a pet if only one pet is possible. Matching happens on your computer. A clan announcement alone can’t log a pet.
+
+A paw with **Pet unidentified** means there wasn’t a clear match. **Duplicate** stays visible even when the name is unknown. Older entries can show a name and icon if a saved item ID or source identifies the pet.
 
 **Screenshots and Discord**
 
@@ -83,21 +99,21 @@ If an image upload fails, the drop can still be logged. Screenshots over 8 MiB a
 
 Keep RuneLite's core **Loot Tracker** plugin enabled for raid and chest loot. A warning appears in the feed if it is inactive. Drops are queued on your computer and retried if the connection fails. Published capture rules refresh while you play.
 
-To stop logging your drops, untick **Enable Drop Logging**. You can still read the clan feed.
+To stop logging new drops in the feed and in progress history, untick **Enable Drop Logging**. You can still read the clan feed.
 
 ## 3. PBs and leaderboards
 
 Each Wise Old Man board shows its own last sync time when available. The clan refreshes these boards every six hours.
 
 - **XP gained** and **EHB** this week, from Wise Old Man.
-- **Collection log**: every member's count from the official OSRS hiscores, via Wise Old Man (nothing to upload).
-- **Combat Achievements**.
-- **Clan bests:** fastest boss and raid times, by team size.
-- **GP this week:** total value of logged drops and the top contributors.
+- **Collection log** shows the top 20 counts from the official OSRS hiscores via Wise Old Man. No upload is required for this board.
+- **Combat Achievements** shows the top 20 current members by uploaded points.
+- **Clan bests** shows recent records and up to three fastest times per activity, split by team size where available.
+- **GP this week** shows the value of logged drops and top contributors over the last seven days.
 
-Click a card to search the board or choose a boss. Your row is highlighted and ties share a place. If a board fails to load, the plugin keeps its previous results. Reopen the tab after 30 seconds to retry.
+Click a card to search the board or choose a boss. When you're listed, your row is highlighted. Equal results on the displayed list share a place. If a board fails to load, the plugin keeps its previous results. Reopen the tab after 30 seconds to retry.
 
-Keep RuneLite’s **Chat Commands** plugin enabled so Final Boss can read your personal bests. After login and about every 30 minutes, Final Boss checks for new PBs and changes to your combat achievement totals. Slower times never replace faster ones. Both uploads skip special worlds such as Leagues and Deadman.
+Keep RuneLite’s **Chat Commands** plugin enabled so Final Boss can read your personal bests. With PB uploads on, each verified login sends your supported saved times to the clan board. Final Boss checks for changes to PBs and combat achievement totals about every 30 minutes. Slower times never replace faster ones. Both uploads skip special worlds such as Leagues and Deadman.
 
 **Combat Achievement helmets**
 
@@ -111,9 +127,28 @@ Members with a high CA tier get a slayer helmet next to their name in chat:
 
 ## 4. Announcements
 
-After membership is confirmed, the bell tab shows staff announcements, newest first. A red dot marks an unread post. The single login line shows a current clan headline or the usual welcome. Event times supplied as Discord timestamps display in your local time zone.
+The bell tab shows staff announcements and clan events, newest first. The red dot marks changes to the latest day’s news when the list refreshes. Reopen the bell to see newly published posts. On the first verified login of a plugin session, chat shows one sentence with a current headline or the usual welcome. Event times supplied as Discord timestamps display in your local time zone.
 
-For a clan event, turn on **Show keyword**. When staff publish a keyword it appears above chat. Hold Alt to move or resize it. The overlay works with screenshots switched off. If you enable screenshots separately, they include the visible overlay. The keyword disappears when staff clear it and the plugin refreshes.
+For a clan event, turn on **Show keyword**. When staff publish a keyword it appears above chat. Hold Alt to move or resize it. The overlay works with screenshots switched off. If you enable screenshots separately, they include the visible overlay. Staff changes are checked every 30 minutes. While you’re active, the overlay checks for an updated or cleared keyword about every five minutes.
+
+## 5. Progress history
+
+Use **Final Boss → Leaderboards → Share progress history** to save progress in the clan's private database. The setting applies to every verified clan character using the same RuneLite settings profile. Each character’s history stays separate. All four tabs work with it off.
+
+On a standard world, the plugin waits for membership confirmation and reads the current RuneLite character's available totals. It sends new or changed values on login or when you turn sharing on. During play it groups changes into roughly hourly uploads. An idle character with no changes sends no routine history updates. A short session can finish syncing the next time you log in on that profile.
+
+| With history enabled | What the clan saves |
+|---|---|
+| Skill XP and boss counts | XP totals by skill and known positive boss or raid kill counts from **Chat Commands**. Counts are snapshots, so a change in a total doesn't give the exact time of every kill. |
+| **Enable Drop Logging** on | Supported NPC, raid and chest loot, including ordinary items below the feed thresholds. Records include source, item ID, quantity and estimated unit price. Keep **Loot Tracker** enabled for chest rewards. |
+| **Upload personal bests** on | Improvements over a previous time RuneLite has already saved. The regular PB board can also receive your first recorded time. |
+| **Upload combat achievements** on | Combat achievement points and new combat tasks and collection log unlocks detected from supported game messages. |
+
+The **Kill count lookups** switch applies to LFG. History reads counts already saved on this character without making extra hiscore requests.
+
+Each observation has a time. Missing kill counts, silent unlocks and past loot can't be reconstructed from a login. The plugin doesn't send chat transcripts, screenshots, bank contents or inventory snapshots as part of progress history. The clan keeps the history for long-term statistics. Clan database administrators can access it. There is no history browser in the plugin.
+
+**To pause sharing**, switch off **Share progress history**. This stops new history collection and uploads. Existing clan records stay saved. Unconfirmed changes can remain on this computer and resume when you turn sharing back on. Switching off a category also pauses history uploads that include that category. Your other clan settings still work independently.
 
 ## Settings and defaults
 
@@ -138,6 +173,7 @@ RuneLite settings, search **Final Boss**, then the cog icon.
 | Upload personal bests | On |
 | Upload combat achievements | On |
 | CA slayer helm chat icons | On |
+| Share progress history | Off |
 
 ## External services and privacy
 
@@ -145,10 +181,11 @@ The plugin uses the clan's **Supabase** backend for membership and shared featur
 
 - The plugin sends your character name and a temporary public key to FBClan. The server matches the name to a roster checked daily against Wise Old Man. The private key stays in memory. The plugin needs no passwords, game account hashes or Discord login.
 - A short-lived session renews while you play. The server stores a session token hash, a public key fingerprint, a WOM player ID and expiry information. Logging out clears the local session. If membership cannot be checked, use Retry in the panel.
-- The plugin signs each drop, PB batch, combat achievement update and party action with that login’s key. Automatic uploads can be switched off individually. An unconfirmed drop stays on this computer. After a name change, drops under the old name may stay queued.
+- The plugin signs each drop, PB batch, combat achievement update, history batch and party action with that login’s key. An unconfirmed drop stays on this computer. If the server cannot verify a pre-rename drop, the plugin keeps its original name and waits for another verified login before retrying it.
+- Progress history is tied to the verified Wise Old Man player ID. Pending history and the last values used to skip unchanged uploads are stored locally per RuneLite character in `finalboss-progress`. Temporary failures retry in the background. History uploads pause if the clan reaches its storage limit. Local storage is also limited, so long outages or closing the client abruptly can leave gaps.
 - Depending on what is enabled, shared records include your RSN, logged drops, PB times, combat achievement totals, and your LFG posts and applications.
-- Only enable screenshots if you want to share everything visible in your client. A screenshot can be attached only to recent drops confirmed under the same login.
-- The Discord webhook URL stays in your local RuneLite configuration.
+- The existing shared feeds and rankings have public read endpoints. Detailed progress history is private. Only enable screenshots if you want to share everything visible in your client. Anyone with the image link can view it.
+- RuneLite stores your webhook URL in its settings. Final Boss sends drop notifications directly to Discord and keeps the URL out of the clan database.
 
 The roster confirms that a name belongs to a clan member. FBClan relies on the client to report the correct character, achievements and kill counts. A session cannot prove who controls a character.
 
@@ -161,7 +198,7 @@ Use **JDK 11 or newer**. The build targets Java 11.
 ./gradlew run
 ```
 
-On Windows, use `gradlew.bat`. The `run` task launches a RuneLite development client with the plugin loaded; the single class under `src/test` is that launcher. The plugin talks to the clan's backend, which is maintained separately.
+On Windows, use `gradlew.bat`. The `run` task opens a RuneLite development client with the plugin loaded. It connects to the live clan service.
 
 ## Credits
 
@@ -179,4 +216,6 @@ BSD 2-Clause. See [LICENSE](LICENSE).
 
 ## Illustrated guide
 
-![Final Boss plugin guide](docs/guide.png)
+Explore the four tabs, event keyword and optional progress history with sample clan activity. Select the image to open the full-size guide.
+
+[![Final Boss guide to setup, parties, drops, rankings, announcements, progress history and settings](docs/guide.png)](docs/guide.png)

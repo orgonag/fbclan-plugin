@@ -56,9 +56,7 @@ public final class DropOutbox
                 try
                 {
                     JsonObject record = new JsonParser().parse(Files.readString(file)).getAsJsonObject();
-                    // Matched on the RuneLite profile (the account), not the name: a
-                    // drop saved before a rename still sends, under the name it was earned on.
-                    // Older records name their endpoint; one from a dev build is left alone.
+                    // Match the server and profile. Keep the captured name for rename checks.
                     boolean live = !record.has("endpoint") || Supabase.PROJECT_URL.equals(Supabase.str(record, "endpoint"));
                     if (!live || !session.getProfile().equals(Supabase.str(record, "profile"))) continue;
                     JsonObject row = record.getAsJsonObject("row");

@@ -89,8 +89,8 @@ public class DropViewer
         showing = d.screenshot;
 
         JPanel header = Theme.stack(1);
-        header.add(Theme.bold(d.name + (d.quantity > 1 ? " x " + d.quantity : ""), Theme.TEXT));
-        header.add(Theme.text(d.rsn + " · " + d.npc, Theme.SUB));
+        header.add(Theme.bold(d.title() + (d.quantity > 1 ? " x " + d.quantity : ""), Theme.TEXT));
+        header.add(Theme.text(d.rsn + " · " + d.source(), Theme.SUB));
         header.add(Theme.text(d.at == null ? "Time unknown" : UTC.format(d.at), Theme.SUB));
         JPanel value = Theme.stack(1);
         value.add(Theme.right(Theme.bold(d.value > 0 ? DropRules.formatGp(d.value) + " GP" : "", Theme.GOLD)));

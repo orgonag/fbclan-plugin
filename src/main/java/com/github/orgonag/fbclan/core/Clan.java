@@ -63,16 +63,17 @@ public class Clan
 
     public ApiResult write(Session captured, String rpc, JsonObject args)
     {
-        return submit(captured, (login, bearer) -> login.write(http, bearer, rpc, args.toString()));
+        return submit(captured, (login, bearer) -> login.write(http, bearer, rpc, args.toString()),
+            !"fb_submit_progress".equals(rpc));
     }
 
     public ApiResult screenshot(Session captured, String events, byte[] png)
     {
-        return submit(captured, (login, bearer) -> login.screenshot(http, bearer, events, png));
+        return submit(captured, (login, bearer) -> login.screenshot(http, bearer, events, png), true);
     }
 
     /** Worker only. Capture one login and token together, then sign without holding the client lock. */
-    private ApiResult submit(Session captured, BiFunction<Membership, String, ApiResult> send)
+    private ApiResult submit(Session captured, BiFunction<Membership, String, ApiResult> send, boolean affectsPanel)
     {
         Membership login;
         String bearer;
@@ -83,7 +84,8 @@ public class Clan
             bearer = login.token;
         }
         ApiResult result = send.apply(login, bearer);
-        if (result.getHttpStatus() == 401) clientThread.invokeLater(() -> rejected(captured, bearer));
+        // A failure of the optional history endpoint must never lock the existing panel.
+        if (affectsPanel && result.getHttpStatus() == 401) clientThread.invokeLater(() -> rejected(captured, bearer));
         return result;
     }
 
@@ -112,36 +114,41 @@ public class Clan
     }
     public synchronized void verifyAfter(long delaySeconds)
     {
-        long generation = session.getGeneration();
+        Session captured = session;
         if (delayed != null) delayed.cancel(false);
-        delayed = executor.schedule(() -> clientThread.invokeLater(() -> verifyLogin(generation)), delaySeconds, TimeUnit.SECONDS);
+        delayed = executor.schedule(() -> clientThread.invokeLater(() -> verifyLogin(captured, false)), delaySeconds, TimeUnit.SECONDS);
     }
-    private synchronized void verifyLogin(long generation)
+    public void verify()
     {
-        if (!enabled || generation != session.getGeneration()) return;
+        Session captured = session;
+        clientThread.invokeLater(() -> verifyLogin(captured, true));
+    }
+    private synchronized void verifyLogin(Session captured, boolean retry)
+    {
+        if (!enabled || captured != session) return;
+        if (retry && (checking || captured.isVerified() || captured.getRsn() == null)) return;
         GameState state = client.getGameState();
         if (state == GameState.LOGIN_SCREEN) return;
         Player player = state == GameState.LOGGED_IN ? client.getLocalPlayer() : null;
         String name = player == null ? null : player.getName();
-        String profile = name == null ? null : configManager.getRSProfileKey();
+        String profile = Names.normalize(name).isEmpty() ? null : configManager.getRSProfileKey();
         if (profile == null)
         {
-            verifyAfter(1);
+            if (!retry) verifyAfter(1);
             return;
         }
         if (session.getRsn() != null)
         {
             // A region load can fire LOGGED_IN again. Only Retry repeats a failed check.
-            if (Names.same(session.getRsn(), name) && profile.equals(session.getProfile())) return;
+            if (Names.same(session.getRsn(), name) && profile.equals(session.getProfile()))
+            {
+                if (retry) verify(captured);
+                return;
+            }
             reset();
         }
         session = new Session(session.getGeneration(), name, profile, false);
         verify(session);
-    }
-    public void verify()
-    {
-        Session captured = session;
-        clientThread.invokeLater(() -> verify(captured));
     }
     private synchronized void verify(Session captured)
     {

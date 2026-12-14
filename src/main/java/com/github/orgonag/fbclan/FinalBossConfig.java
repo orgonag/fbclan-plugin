@@ -52,7 +52,8 @@ public interface FinalBossConfig extends Config
     @ConfigItem(
         keyName = "enableDropLogging",
         name = "Enable Drop Logging",
-        description = "Log valuable drops to the clan database. On by default for verified clan members — disable to opt out.",
+        description = "Log notable drops for the clan. With Share progress history on, also save ordinary NPC "
+            + "and chest loot in private history. Disable to stop both.",
         section = dropLoggingSection,
         position = 0
     )
@@ -225,8 +226,9 @@ public interface FinalBossConfig extends Config
     @ConfigItem(
         keyName = "enableStatsUpload",
         name = "Upload combat achievements",
-        description = "Send your combat achievement points (with your RSN) "
+        description = "Send your RSN, combat achievement points and tier when available "
             + "to the clan's dashboard. On by default — disable to opt out. "
+            + "With progress history enabled, this also controls combat task and collection log unlocks. "
             + "Skipped on Leagues/Deadman/speedrun worlds.",
         section = leaderboardsSection,
         position = 1
@@ -247,5 +249,20 @@ public interface FinalBossConfig extends Config
     default boolean enableChatBadges()
     {
         return true;
+    }
+
+    @ConfigItem(
+        keyName = "uploadProgress",
+        name = "Share progress history",
+        description = "Save XP and boss counts for verified clan characters on this settings profile. "
+            + "Private clan history syncs on login and about hourly when changed. "
+            + "Includes ordinary loot, PB improvements, combat tasks and collection unlocks when their uploads "
+            + "are enabled. Standard worlds only. Unsent history stays on this computer until sharing resumes.",
+        section = leaderboardsSection,
+        position = 3
+    )
+    default boolean uploadProgress()
+    {
+        return false;
     }
 }

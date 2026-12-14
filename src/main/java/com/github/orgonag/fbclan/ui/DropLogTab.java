@@ -6,6 +6,7 @@ import com.github.orgonag.fbclan.core.Session;
 import com.github.orgonag.fbclan.core.Supabase;
 import com.github.orgonag.fbclan.drops.DropLogger;
 import com.github.orgonag.fbclan.drops.DropRules;
+import com.github.orgonag.fbclan.drops.PetCatalog;
 import com.github.orgonag.fbclan.stats.Dashboard;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -111,6 +112,9 @@ public class DropLogTab extends Tab
             Theme.async(executor, () -> new Page(drops.recent(session, personal)), page -> {
                 if (session != owner || !clan.current(session)) return;
                 target.rows = page.rows;
+                icons.prepare(page.rows, () -> {
+                    if (owner == session && feed() == target && target.rows == page.rows) render();
+                });
                 // Both feeds carry the same clan totals. A late reply must not roll them back.
                 if (request > newest)
                 {
@@ -195,7 +199,7 @@ public class DropLogTab extends Tab
         Card card = Theme.card(Theme.ACCENT);
         card.add(Theme.row(Theme.badge("CLAN TOP · 24H"), null, Theme.text(d.age(), Theme.SUB)));
         JPanel text = Theme.stack(1);
-        text.add(Theme.bold(d.name, Theme.TEXT));
+        text.add(Theme.bold(d.title(), Theme.TEXT));
         text.add(Theme.text(d.rsn + " · " + d.npc, Theme.SUB));
         JLabel value = Theme.bold(Dashboard.shortNumber(d.value) + (d.rarity > 0 ? "  " + DropRules.formatRarity(d.rarity) : ""), Theme.GOLD);
         text.add(value);
@@ -208,14 +212,22 @@ public class DropLogTab extends Tab
     {
         Card card = Theme.card(null);
         JPanel text = Theme.stack(1);
-        text.add(Theme.bold(d.name, Theme.TEXT));
-        text.add(Theme.text(d.rsn + " · " + d.age(), Theme.SUB));
-        text.add(Theme.text(d.npc, Theme.FAINT));
+        text.add(Theme.bold(d.title(), Theme.TEXT));
+        JLabel player = Theme.text(d.rsn + " · " + d.age(), Theme.SUB);
+        JLabel pic = Theme.right(Theme.text(d.hasScreenshot() ? "pic" : "", Theme.ACCENT_HI));
+        pic.setIcon(d.hasScreenshot() ? CAMERA : null);
+        if (d.pet() && d.duplicate())
+        {
+            text.add(Theme.row(null, player, d.hasScreenshot() ? pic : null));
+            text.add(Theme.row(null, Theme.text(d.location(), Theme.SUB), Theme.bold("Duplicate", Theme.GOLD)));
+            card.add(Theme.row(icons.tile(d, 32), text, null));
+            return clickable(card, d);
+        }
+        text.add(player);
+        text.add(Theme.text(d.source(), Theme.FAINT));
         JPanel east = Theme.stack(1);
         east.add(Theme.right(Theme.bold(d.value > 0 ? Dashboard.shortNumber(d.value) : d.tier() == Theme.Tier.PET ? "Pet" : "", Theme.GOLD)));
         east.add(Theme.right(Theme.text(d.rarity > 0 ? DropRules.formatRarity(d.rarity) : "", d.tier().edge)));
-        JLabel pic = Theme.right(Theme.text(d.hasScreenshot() ? "pic" : "", Theme.ACCENT_HI));
-        pic.setIcon(d.hasScreenshot() ? CAMERA : null);
         east.add(pic);
         card.add(Theme.row(icons.tile(d, 32), text, east));
         return clickable(card, d);
@@ -272,6 +284,8 @@ public class DropLogTab extends Tab
         final Instant at;
         final String screenshot;
         final String imageStatus;
+        int sprite;
+        private String resolved;
 
         Drop(JsonObject row)
         {
@@ -294,16 +308,72 @@ public class DropLogTab extends Tab
 
         String age() { return at == null ? "Time unknown" : Theme.timeAgo(at); }
 
+        private boolean hasSource()
+        {
+            return !npc.isEmpty() && !npc.equals("Pet drop");
+        }
+
+        boolean needsPetLookup()
+        {
+            if (!pet()) return false;
+            return unnamed() ? id > 0 || hasSource() : id <= 0;
+        }
+
+        // Presentation only. The original name and ID remain intact for historical rows.
+        void resolve(PetCatalog pets)
+        {
+            if (!needsPetLookup()) return;
+            if (unnamed())
+            {
+                sprite = id > 0 ? id : pets.bySource(npc);
+                resolved = pets.name(sprite);
+            }
+            else
+            {
+                String label = title();
+                sprite = pets.byName(label.substring(5, label.length() - 1));
+            }
+        }
+
+        private boolean unnamed()
+        {
+            return name.equals("Pet") || name.equals("Pet (duplicate)");
+        }
+
+        private boolean duplicate()
+        {
+            return name.equals("Pet (duplicate)") || name.endsWith(" - duplicate)");
+        }
+
+        String title()
+        {
+            if (!pet()) return name;
+            if (unnamed()) return resolved == null ? "Pet unidentified" : "Pet (" + resolved + ")";
+            return name.replace(" - duplicate)", ")");
+        }
+
+        private String location()
+        {
+            return hasSource() ? npc : "Unknown source";
+        }
+
+        String source()
+        {
+            if (!pet()) return npc;
+            return duplicate() ? "Duplicate · " + location() : location();
+        }
+
         boolean contains(String query)
         {
             return query.isEmpty() || Names.normalize(name).contains(query)
+                || Names.normalize(title()).contains(query) || Names.normalize(source()).contains(query)
                 || Names.normalize(npc).contains(query) || Names.normalize(rsn).contains(query);
         }
 
         // "Item (1,234,567 GP) [1/512]", for the row tooltip.
         String summary()
         {
-            return name + (value > 0 ? " (" + DropRules.formatGp(value) + " GP)" : "")
+            return title() + (pet() && duplicate() ? " (duplicate)" : "") + (value > 0 ? " (" + DropRules.formatGp(value) + " GP)" : "")
                 + (rarity > 0 ? " [" + DropRules.formatRarity(rarity) + "]" : "");
         }
 

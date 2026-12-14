@@ -235,7 +235,7 @@ public class ClanContent
         // Loading or hopping can keep a queued greeting past an event deadline.
         String line = state.welcome;
         if (!state.headline.isEmpty() && state.newsUntil.isAfter(Instant.now()))
-            line = state.headline.length() <= 150 ? state.headline : "New clan news. Open the bell for details.";
+            line = state.headline.length() <= 150 ? state.headline : "Open the bell for the latest clan news.";
         if (line.isEmpty()) return true;
         // Keep our own line out of the pet matcher.
         client.addChatMessage(ChatMessageType.GAMEMESSAGE, "",

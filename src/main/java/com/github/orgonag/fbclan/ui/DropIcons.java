@@ -1,16 +1,13 @@
 package com.github.orgonag.fbclan.ui;
 
 import com.github.orgonag.fbclan.core.Clan;
-import com.github.orgonag.fbclan.core.Names;
 import com.github.orgonag.fbclan.core.Session;
 import com.github.orgonag.fbclan.drops.DropRates;
+import com.github.orgonag.fbclan.drops.PetCatalog;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Map;
-import java.util.Set;
+import java.util.List;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import javax.swing.ImageIcon;
@@ -18,7 +15,6 @@ import javax.swing.JLabel;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import net.runelite.api.Client;
-import net.runelite.api.EnumID;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.game.ItemManager;
 
@@ -31,7 +27,7 @@ final class DropIcons
     private final ItemManager items;
     private final Clan clan;
     private final DropRates rates;
-    private volatile Pets pets; // Built once on the client thread.
+    private PetCatalog pets; // EDT reference to the shared cache.
     private static final ImageIcon PAW = paw();
 
     @Inject
@@ -44,55 +40,36 @@ final class DropIcons
         this.rates = rates;
     }
 
+    // Resolve the whole page before filtering so Find also matches inferred names.
+    void prepare(List<DropLogTab.Drop> rows, Runnable redraw)
+    {
+        if (rows.stream().noneMatch(DropLogTab.Drop::needsPetLookup)) return;
+        if (pets != null)
+        {
+            rows.forEach(d -> d.resolve(pets));
+            return;
+        }
+        Session session = clan.snapshot();
+        clientThread.invokeLater(() -> {
+            if (!clan.current(session)) return;
+            PetCatalog catalog = rates.pets(client);
+            if (catalog == null) return;
+            SwingUtilities.invokeLater(() -> {
+                if (!clan.current(session)) return;
+                pets = catalog;
+                rows.forEach(d -> d.resolve(pets));
+                redraw.run();
+            });
+        });
+    }
+
     JLabel tile(DropLogTab.Drop drop, int size)
     {
         if (drop.id > 0) return Theme.tile(items, drop.id, drop.quantity, drop.tier(), size);
         JLabel icon = new JLabel(drop.pet() ? PAW : null, SwingConstants.CENTER);
         icon.setPreferredSize(new Dimension(size, size));
-        if (!drop.pet()) return icon;
-        if (pets != null) showPet(drop, icon);
-        else
-        {
-            Session session = clan.snapshot();
-            clientThread.invokeLater(() -> {
-                if (!clan.current(session)) return;
-                if (pets == null) pets = new Pets(client.getEnum(EnumID.PETS).getIntVals(), items);
-                SwingUtilities.invokeLater(() -> {
-                    if (clan.current(session)) showPet(drop, icon);
-                });
-            });
-        }
+        if (drop.sprite > 0) items.getImage(drop.sprite).addTo(icon);
         return icon;
-    }
-
-    private void showPet(DropLogTab.Drop drop, JLabel icon)
-    {
-        int itemId = drop.name.equals("Pet") || drop.name.equals("Pet (duplicate)")
-            ? rates.petForSource(drop.npc, pets.ids)
-            : pets.byName.getOrDefault(key(drop.name.substring(5, drop.name.length() - 1)), 0);
-        if (itemId > 0) items.getImage(itemId).addTo(icon);
-    }
-
-    private static final class Pets
-    {
-        final Map<String, Integer> byName = new HashMap<>();
-        final Set<Integer> ids = new HashSet<>();
-
-        Pets(int[] values, ItemManager items)
-        {
-            for (int id : values)
-            {
-                if (id <= 0 || !ids.add(id)) continue;
-                String key = key(items.getItemComposition(id).getMembersName());
-                if (!key.isEmpty()) byName.merge(key, id, (a, b) -> 0);
-            }
-        }
-    }
-
-    private static String key(String name)
-    {
-        String key = Names.normalize(name);
-        return key.startsWith("pet ") ? key.substring(4) : key;
     }
 
     private static ImageIcon paw()

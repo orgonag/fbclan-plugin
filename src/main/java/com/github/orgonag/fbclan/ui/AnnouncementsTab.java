@@ -15,7 +15,7 @@ import net.runelite.client.ui.FontManager;
 @Singleton
 public class AnnouncementsTab extends Tab
 {
-    // Remembers, in the local RuneLite config, the newest post this player has opened.
+    // Remember the visible content for the newest date, including same-day staff posts.
     // Its own group, kept apart from the plugin's settings.
     private static final String GROUP = "finalbossui";
     private static final String SEEN_KEY = "announcementSeen";
@@ -34,7 +34,7 @@ public class AnnouncementsTab extends Tab
         render(List.of());
     }
 
-    // EDT. True while the newest post hasn't been opened.
+    // EDT. True when the latest day's published notices have changed.
     boolean unread()
     {
         return !newest.isEmpty() && !newest.equals(configManager.getConfiguration(GROUP, SEEN_KEY));
@@ -59,9 +59,20 @@ public class AnnouncementsTab extends Tab
         load(content::announcements, this::render);
     }
 
+    static String revision(List<Announcement> items)
+    {
+        if (items.isEmpty()) return "";
+        Announcement first = items.get(0);
+        // Preserve the marker used for a single post in the previous release.
+        int hash = (first.getDate() + "|" + first.getTitle() + "|" + first.getBody()).hashCode();
+        for (int i = 1; i < items.size() && first.getDate().equals(items.get(i).getDate()); i++)
+            hash = 31 * hash + items.get(i).hashCode();
+        return Integer.toHexString(hash);
+    }
+
     private void render(List<Announcement> items)
     {
-        newest = items.isEmpty() ? "" : Integer.toHexString((items.get(0).getDate() + "|" + items.get(0).getTitle() + "|" + items.get(0).getBody()).hashCode());
+        newest = revision(items);
         if (isShowing()) markRead();
         else unreadListener.run();
         fill(() -> {

@@ -26,6 +26,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalDouble;
@@ -42,11 +43,8 @@ import javax.inject.Inject;
 import javax.inject.Singleton;
 import lombok.Value;
 import lombok.extern.slf4j.Slf4j;
-import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
-import net.runelite.api.Item;
 import net.runelite.api.ItemContainer;
-import net.runelite.api.NPC;
 import net.runelite.api.events.ChatMessage;
 import net.runelite.client.RuneLite;
 import net.runelite.client.game.ItemManager;
@@ -83,11 +81,11 @@ public class DropLogger
     private final DropStatus status;
     private final AtomicBoolean flushing = new AtomicBoolean();
     private Session scanned; // Only accessed by the active flush.
+    private final Set<String> heldAfterRename = new HashSet<>();
     private final Map<String, String> retryAfter = new HashMap<>(); // Only accessed by the active flush.
     // Rows waiting for the next rendered frame; one screenshot covers all of them.
     private final List<JsonObject> awaitingFrame = new ArrayList<>();
     private Session frameOwner;
-    private final Client client;
     private final FinalBossConfig config;
     private final Clan clan;
     private final ClanContent content;
@@ -98,29 +96,19 @@ public class DropLogger
     private final PartyService partyService;
     private final ScheduledExecutorService executor;
     private final okhttp3.OkHttpClient http;
-    // Pet attribution state; client thread only.
-    private String lastSource;
-    private int lastSourceTick = Integer.MIN_VALUE / 2;
-    private String petMessage;
-    private int petTick = -1;
-    private long petLogin;
-    private String petSource;
-    private int petItem;
-    private int newItemId;
-    private int newItemTick = -1;
-    private Map<Integer, Integer> inventoryCounts = Collections.emptyMap();
+    private final PetTracker pets;
 
     @Inject
     public DropLogger(Client client, FinalBossConfig config, Clan clan, ClanContent content, DropRates rates,
                       Supabase db, ItemManager itemManager, DrawManager drawManager, PartyService partyService,
                       ScheduledExecutorService executor, okhttp3.OkHttpClient http)
     {
-        this.client = client;
         this.config = config;
         this.clan = clan;
         this.status = new DropStatus(clan);
         this.content = content;
         this.rates = rates;
+        this.pets = new PetTracker(client, rates);
         this.db = db;
         this.itemManager = itemManager;
         this.drawManager = drawManager;
@@ -154,9 +142,7 @@ public class DropLogger
         Set<String> notable = content.notableItems();
         Set<String> ignored = content.ignoredItems();
         String display = DropRules.displaySource(source);
-        lastSource = display;
-        lastSourceTick = client.getTickCount();
-        if (petTick >= 0 && petSource == null && lastSourceTick - petTick <= 1) petSource = display;
+        pets.loot(session, display);
 
         List<Drop> drops = new ArrayList<>();
         for (ItemStack stack : items)
@@ -188,75 +174,30 @@ public class DropLogger
         if (!drops.isEmpty()) dispatch(session, display, drops);
     }
 
-    // Pets only announce themselves in chat. Untradeable, so they bypass
-    // the value rules. The message, the loot, the follower and a backpack
-    // item can arrive in any order, so a pet is settled two ticks after
-    // its message (onTick). Its source is the loot within a tick of the
-    // message, its item the one untradeable that appeared within a tick
-    // of it: whichever came first, taken when it arrives. Client thread.
     public void onChatMessage(ChatMessage event)
     {
-        if (event.getType() != ChatMessageType.GAMEMESSAGE || !DropRules.isPetMessage(event.getMessage())) return;
-        petMessage = event.getMessage();
-        petTick = client.getTickCount();
-        petLogin = clan.snapshot().getGeneration();
-        petSource = petTick - lastSourceTick <= 1 ? lastSource : null;
-        petItem = petTick - newItemTick <= 1 ? newItemId : 0;
+        Session session = clan.snapshot();
+        if (clan.current(session) && config.enableDropLogging()) pets.message(session, event);
     }
 
-    // Notes an untradeable item that just appeared: a backpack pet. Client thread.
     public void onInventoryChanged(ItemContainer inventory)
     {
-        Map<Integer, Integer> now = new HashMap<>();
-        for (Item item : inventory.getItems())
-        {
-            if (item.getId() > 0) now.merge(item.getId(), item.getQuantity(), Integer::sum);
-        }
-        int added = 0;
-        for (Map.Entry<Integer, Integer> e : now.entrySet())
-        {
-            if (e.getValue() > inventoryCounts.getOrDefault(e.getKey(), 0)
-                && !itemManager.getItemComposition(e.getKey()).isTradeable())
-            {
-                // Two at once: no telling which is the pet.
-                added = added == 0 ? e.getKey() : -1;
-            }
-        }
-        inventoryCounts = now;
-        if (added == 0) return;
-        newItemId = added;
-        newItemTick = client.getTickCount();
-        if (petTick >= 0 && petItem == 0 && newItemTick - petTick <= 1) petItem = added;
+        Session session = clan.snapshot();
+        if (clan.current(session) && config.enableDropLogging()) pets.inventory(session, inventory);
     }
 
-    // Settles a waiting pet. The name comes from the new follower, or for
-    // a backpack pet from its item (else it is logged unnamed). Client thread.
     public void onTick()
     {
-        if (petTick < 0 || client.getTickCount() - petTick < 2) return;
-        String message = petMessage;
-        petTick = -1;
-        // Still the login that got the message.
+        if (!pets.pending()) return;
         Session session = clan.snapshot();
-        if (!clan.current(session) || !config.enableDropLogging() || session.getGeneration() != petLogin) return;
-        String source = petSource != null ? petSource : "Pet drop";
-        String name = "Pet";
-        int itemId = 0;
-        if (DropRules.isDuplicatePet(message))
+        if (!clan.current(session) || !config.enableDropLogging())
         {
-            name = "Pet (duplicate)";
+            pets.reset();
+            return;
         }
-        else if (DropRules.isFollowerPet(message))
-        {
-            NPC follower = client.getFollower();
-            if (follower != null && follower.getName() != null) name = "Pet (" + follower.getName() + ")";
-        }
-        else if (petItem > 0)
-        {
-            itemId = petItem;
-            name = "Pet (" + itemManager.getItemComposition(itemId).getName() + ")";
-        }
-        dispatch(session, source, Collections.singletonList(new Drop(name, itemId, 0, 1, null)));
+        PetTracker.Match pet = pets.settle(session);
+        if (pet == null) return;
+        dispatch(session, pet.getSource(), Collections.singletonList(new Drop(pet.getName(), pet.getId(), 0, 1, null)));
     }
 
     // ------------------------------------------------------------ reads
@@ -391,6 +332,7 @@ public class DropLogger
             synchronized (outbox)
             {
                 pending = outbox.pending(session, enabled);
+                if (scanned != session) heldAfterRename.clear();
                 scanned = session;
                 status.pending(session, pending.size());
             }
@@ -403,9 +345,10 @@ public class DropLogger
             for (JsonObject row : pending)
             {
                 if (!clan.current(session) || !config.enableDropLogging()) return;
+                String id = Supabase.str(row, "event_id");
+                if (heldAfterRename.contains(id)) continue;
                 ApiResult result = submit(session, row);
                 JsonObject reply = result.object();
-                String id = Supabase.str(row, "event_id");
                 if (saved(result))
                 {
                     outbox.remove(id);
@@ -423,6 +366,12 @@ public class DropLogger
                 {
                     // A missing or unfamiliar receipt never retires the event.
                     if (result.retryable() || result.getHttpStatus() == 401) return;
+                    if (result.getHttpStatus() == 403 && !Names.same(session.getRsn(), Supabase.str(row, "rsn")))
+                    {
+                        // Keep the original name and retry after the next verified login.
+                        heldAfterRename.add(id);
+                        continue;
+                    }
                     if (++unexplained >= 3)
                     {
                         retryAfter.put(session.getProfile(), id);

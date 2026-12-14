@@ -102,7 +102,9 @@ final class Membership
     private ApiResult post(OkHttpClient http, String path, String bearer, RequestBody body, String events,
                            ProofSigner.Proof proof) throws IOException
     {
-        Request.Builder request = new Request.Builder().url(BASE + path)
+        String base = path.equals("write/fb_submit_progress")
+            ? Supabase.PROJECT_URL + "/functions/v1/fb-progress/" : BASE;
+        Request.Builder request = new Request.Builder().url(base + path)
             .header("Cache-Control", "no-store")
             .header("x-fb-key", proof.publicKey)
             .header("x-fb-time", Long.toString(proof.atMs))

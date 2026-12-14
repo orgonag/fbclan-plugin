@@ -81,18 +81,18 @@ public final class DropRules
     public static boolean isPetMessage(String message)
     {
         return message != null
-            && (message.contains(PET_FOLLOWER) || message.contains(PET_BACKPACK) || message.contains(PET_DUPLICATE));
+            && (message.startsWith(PET_FOLLOWER) || message.startsWith(PET_BACKPACK) || message.startsWith(PET_DUPLICATE));
     }
 
     // The only variant where the new pet is readable off getFollower().
     public static boolean isFollowerPet(String message)
     {
-        return message != null && message.contains(PET_FOLLOWER);
+        return message != null && message.startsWith(PET_FOLLOWER);
     }
 
     public static boolean isDuplicatePet(String message)
     {
-        return message != null && message.contains(PET_DUPLICATE);
+        return message != null && message.startsWith(PET_DUPLICATE);
     }
 
     public static String formatGp(long value)

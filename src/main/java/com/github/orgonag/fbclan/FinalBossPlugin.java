@@ -3,6 +3,7 @@ package com.github.orgonag.fbclan;
 import com.github.orgonag.fbclan.clan.ClanContent;
 import com.github.orgonag.fbclan.clan.KeywordOverlay;
 import com.github.orgonag.fbclan.core.Clan;
+import com.github.orgonag.fbclan.core.Names;
 import com.github.orgonag.fbclan.core.Session;
 import com.github.orgonag.fbclan.drops.DropLogger;
 import com.github.orgonag.fbclan.drops.DropRates;
@@ -12,10 +13,12 @@ import com.github.orgonag.fbclan.lfg.Killcounts;
 import com.github.orgonag.fbclan.lfg.LfgCommand;
 import com.github.orgonag.fbclan.lfg.PartyBoard;
 import com.github.orgonag.fbclan.pbs.PersonalBests;
+import com.github.orgonag.fbclan.progress.ProgressCollector;
 import com.github.orgonag.fbclan.stats.CaBadges;
 import com.github.orgonag.fbclan.stats.MemberStats;
 import com.github.orgonag.fbclan.ui.Sidebar;
 import com.google.inject.Provides;
+import java.util.Collection;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -24,9 +27,12 @@ import javax.swing.SwingUtilities;
 import net.runelite.api.Client;
 import net.runelite.api.Constants;
 import net.runelite.api.GameState;
+import net.runelite.api.Player;
 import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.ItemContainerChanged;
+import net.runelite.api.events.PlayerChanged;
+import net.runelite.api.events.StatChanged;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.events.RuneScapeProfileChanged;
@@ -35,6 +41,7 @@ import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.NpcLootReceived;
+import net.runelite.client.game.ItemStack;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.loottracker.LootReceived;
@@ -46,18 +53,14 @@ import net.runelite.client.util.ImageUtil;
 import net.runelite.http.api.loottracker.LootRecordType;
 
 /**
- * Clan plugin for the Final Boss OSRS clan (wiseoldman.net group 1055).
- *
- * The clan's Supabase backend checks the character name against the daily
- * roster and hosts the drop log, parties, screenshots, personal bests,
- * stats and curated content. Optional features use RuneLite hiscores
- * and a user-supplied Discord webhook. Clan uploads wait for membership
- * and can be switched off individually. See {@link FinalBossConfig}.
+ * Final Boss clan panel. Membership is checked against the daily roster
+ * before uploads start. See {@link FinalBossConfig} for sharing settings.
  */
 @PluginDescriptor(
     name = "Final Boss",
-    description = "Clan tools for Final Boss — announcements, drop log, LFG, and PB leaderboards",
-    tags = {"clan", "final boss", "drops", "lfg", "looking for group", "leaderboard", "personal best", "pb", "announcements"}
+    description = "Final Boss clan announcements, drop log, LFG, PB leaderboards and optional progress history",
+    tags = {"clan", "final boss", "drops", "lfg", "looking for group", "leaderboard", "personal best",
+        "pb", "announcements", "progress"}
 )
 public class FinalBossPlugin extends Plugin
 {
@@ -73,6 +76,7 @@ public class FinalBossPlugin extends Plugin
     @Inject private DropRates dropRates;
     @Inject private DropLogger drops;
     @Inject private PersonalBests pbs;
+    @Inject private ProgressCollector progress;
     @Inject private MemberStats stats;
     @Inject private CaBadges badges;
     @Inject private PartyBoard parties;
@@ -126,6 +130,7 @@ public class FinalBossPlugin extends Plugin
     @Override
     protected void shutDown()
     {
+        progress.reset();
         clan.deactivate();
         stopPolling();
         SwingUtilities.invokeLater(sidebar::closeWindows);
@@ -139,6 +144,7 @@ public class FinalBossPlugin extends Plugin
         if (status != Clan.Status.MEMBER && dropRefresh != null)
         {
             // A session can expire while the same character remains logged in.
+            progress.reset();
             stopPolling();
             SwingUtilities.invokeLater(sidebar::closeWindows);
         }
@@ -210,6 +216,19 @@ public class FinalBossPlugin extends Plugin
     }
 
     @Subscribe
+    public void onPlayerChanged(PlayerChanged event)
+    {
+        // A rename can keep the same RuneLite profile. Ignore ordinary appearance changes.
+        Player player = event.getPlayer();
+        if (player == null || player != client.getLocalPlayer()) return;
+        String prior = clan.rsn();
+        if (prior == null) return;
+        String name = Names.normalize(player.getName());
+        if (!name.isEmpty() && !name.equals(Names.normalize(prior)))
+            resetSession(client.getGameState() == GameState.LOGGED_IN);
+    }
+
+    @Subscribe
     public void onRuneScapeProfileChanged(RuneScapeProfileChanged event)
     {
         resetSession(client.getGameState() == GameState.LOGGED_IN);
@@ -217,6 +236,7 @@ public class FinalBossPlugin extends Plugin
 
     private void resetSession(boolean loggedIn)
     {
+        progress.reset();
         clan.reset();
         stopPolling();
         SwingUtilities.invokeLater(() -> {
@@ -230,9 +250,18 @@ public class FinalBossPlugin extends Plugin
     @Subscribe
     public void onConfigChanged(ConfigChanged event)
     {
+        if ("killcount".equals(event.getGroup()) || "personalbest".equals(event.getGroup()))
+        {
+            if (config.uploadProgress()) progress.onConfigChanged(event);
+            return;
+        }
         // Don't restart the whole plugin and lose half-filled party forms.
         if (!"finalboss".equals(event.getGroup())) return;
-        if ("enableChatBadges".equals(event.getKey()))
+        if ("uploadProgress".equals(event.getKey()) && !config.uploadProgress())
+        {
+            progress.optOut();
+        }
+        else if ("enableChatBadges".equals(event.getKey()))
         {
             if (clan.isVerified()) loadBadges();
         }
@@ -259,9 +288,16 @@ public class FinalBossPlugin extends Plugin
     }
 
     @Subscribe
+    public void onStatChanged(StatChanged event)
+    {
+        if (config.uploadProgress()) progress.onStatChanged(event);
+    }
+
+    @Subscribe
     public void onGameTick(GameTick event)
     {
         drops.onTick();
+        if (config.uploadProgress()) progress.onTick();
         // Retry waiting drop uploads about every 30 seconds.
         if (client.getTickCount() % 50 == 0)
         {
@@ -284,7 +320,7 @@ public class FinalBossPlugin extends Plugin
     {
         // Chest-loot bosses are taken from the Loot Tracker's event below, never twice.
         String name = event.getNpc().getName();
-        if (name != null && !DropRules.CHEST_LOOT_NPCS.contains(name)) drops.onLoot(name, event.getItems());
+        if (name != null && !DropRules.CHEST_LOOT_NPCS.contains(name)) onLoot(name, event.getItems());
     }
 
     // Loot with no NPC kill behind it: raid chests, Barrows, and the few
@@ -297,8 +333,14 @@ public class FinalBossPlugin extends Plugin
         boolean chestNpc = event.getType() == LootRecordType.NPC && DropRules.CHEST_LOOT_NPCS.contains(event.getName());
         if (event.getType() == LootRecordType.EVENT || chestNpc)
         {
-            drops.onLoot(event.getName(), event.getItems());
+            onLoot(event.getName(), event.getItems());
         }
+    }
+
+    private void onLoot(String source, Collection<ItemStack> items)
+    {
+        drops.onLoot(source, items);
+        if (config.uploadProgress()) progress.onLoot(source, items);
     }
 
     @Subscribe
@@ -310,5 +352,6 @@ public class FinalBossPlugin extends Plugin
             badges.onChatMessage(event);
         }
         lfgCommand.onChatMessage(event);
+        if (config.uploadProgress()) progress.onChatMessage(event);
     }
 }
