@@ -14,20 +14,23 @@ An optional RuneLite side panel for the **Final Boss OSRS clan**. It makes it ea
 
 **What you share by default**
 
-Once your clan membership is confirmed, Final Boss shares notable drops, personal bests, combat achievement points and your tier when available. The shared feeds and rankings are publicly readable. You can turn off each upload in settings.
+Once your clan membership is confirmed, Final Boss shares notable drops, personal bests, combat achievement points and your tier when available. The shared feeds and rankings are publicly readable. You can turn off each upload in settings. [Progress history](#5-progress-history) and screenshots are **off by default**.
 
 **New in this update**
 
-[Progress history](#5-progress-history) is **off by default**. Turn it on to save skill XP and boss kill counts in the clan’s private database. Depending on your other settings, it can also include ordinary loot, PB improvements, combat achievement points, new tasks and collection log unlocks. Screenshots have a separate switch and also default to off.
+- Boss drops now come straight from the game's own loot message. Kills such as Yama, Hespori, the Maggot King and the Mad Angel are no longer missed because the loot landed somewhere else. Valuable pickpockets count too.
+- The panel signs you in even if your computer's clock is wrong, and reconnects by itself after an outage. Your drops wait for it.
+- Hosts see at login how many players are waiting on their party, and a party action that fails says why.
+- Large screenshots are sent at half size instead of being skipped.
 
 ## Getting started
 
 1. In RuneLite open the **Plugin Hub** and search for **Final Boss**.
 2. Install it and log in on your clan character.
 3. Click the Final Boss icon in the RuneLite sidebar.
-4. The panel unlocks when your character matches the clan's daily **Wise Old Man** roster. You don't need to link Discord or create a separate clan account.
+4. The panel unlocks when your character matches the clan's **Wise Old Man** roster, which refreshes at least once a day. You don't need to link Discord or create a separate clan account.
 
-If the check fails or you just joined the group, press **Retry** on the locked panel. Changing areas won’t repeat a failed check.
+If the clan server can't be reached, the panel keeps trying by itself and your new drops wait on your computer, without screenshots. If you just joined the group, press **Retry** after the next roster update.
 
 **Changed your name?** Once Wise Old Man recognizes the new name under your existing player ID and the clan roster refreshes, your clan PBs, combat achievement points and saved progress follow you. Only current members appear on those rankings. If your name is missing, check the roster, then use **Retry** or log back in. The drop feed, weekly GP totals and parties still use the name recorded at the time. The **Mine** filter matches your current name, so older drops can be missing after a rename. Restart RuneLite to refresh cached combat achievement badges.
 
@@ -40,7 +43,7 @@ Post a party or join one from inside RuneLite. Anyone who logs in later sees wha
 1. Open the **LFG** tab and press **Host a party**.
 2. Check the activity and party size. The form remembers your last successful setup for this character, including roles and requirements. Each new post starts with the current world, a fresh time and empty notes.
 3. Leave it on **ASAP**, or choose **Later** and set a start time up to 7 days ahead.
-4. Press **Post now**. For roles, a minimum KC, the loot rule (Split by default, or FFA) or a description, press **Next (details)** first. Your own role starts as **Any**: you take whichever seat is left, so applicants can pick freely.
+4. Press **Post now**. For roles, a minimum KC, the loot rule (Split by default, or FFA) or a description, press **Next (details)** first. Your own role starts as **Any** (**Fill** in Chambers): you take whichever seat is left, so applicants can pick freely. In Barbarian Assault, choose your own role, because **Any** uses the one seat that is open to every role.
 
 **Join a party**
 
@@ -51,11 +54,11 @@ Post a party or join one from inside RuneLite. Anyone who logs in later sees wha
 **Good to know**
 
 - Posts survive logout and world hops. An ASAP post comes down when it fills, when the host cancels, or 12 hours after posting. A scheduled post that fills stays listed as full until its start time; one that doesn't fill comes down 3 hours after its start.
-- Hosts can accept, decline or kick, and can add a member by name if a friend isn't using the plugin. A typed-in name only holds a seat, shows as "Name - M" and never affects the real player of that name; only the host can remove it. Applicants and hosts get a chat message for each of these.
-- The host is told when a member leaves, and when a member of an ASAP party has been offline for a few minutes (they stay in the party). Members are told when they're kicked or the leader disbands the party.
-- A host can run 1 ASAP post and up to 7 scheduled posts at once.
+- Hosts can accept, decline or kick, and can add a member by name if a friend isn't using the plugin. A typed-in name only holds a seat, shows as "Name - M" and never affects the real player of that name; only the host can remove it. Applicants get a chat message when they're accepted or declined, and hosts when someone applies.
+- The host is told when someone is no longer in the party, and when a member of an ASAP party has been offline for a few minutes (they stay in the party). Members are told when they're no longer in it or the leader disbands it.
+- A host can run 1 ASAP post and up to 7 scheduled posts at once. You can join one ASAP party at a time, and applying to another withdraws your earlier ASAP application.
 - Scheduled parties remind the host and accepted members 15 minutes before the start. Signing in during that window also gives you the reminder. The open and formed cards show the posted world when available. Cancelling a post asks for confirmation.
-- When anyone posts a new party, you included, everyone gets a chat line such as "Example Host created a party of 4 for ToB (ASAP)". Turn it off with **Announce new parties in chat** (or with **Party chat notifications**, which silences every LFG chat line).
+- When anyone posts a new party, you included, everyone gets a chat line such as "Example Host created a party of 4 for TOB (ASAP)". Turn it off with **Announce new parties in chat** (or with **Party chat notifications**, which silences every LFG chat line).
 - While the board has posts, the clan logo appears in RuneLite's infobox row (where boss timers go) captioned ASAP/total, e.g. "2/6". Hover it for the breakdown by activity. It follows RuneLite's infobox size and position settings; turn it off with **Show party board infobox**.
 - Filled parties show in a **Formed** list: ASAP ones for 3 hours, scheduled ones until 12 hours after their start.
 - If someone drops out of a formed party, the host can **Kick** them from the Formed card, or they can **Leave party** themselves. The party goes back on the board with everyone else still in it, so the seat can be filled again. This works for 3 hours after an ASAP party fills, or until 3 hours after a scheduled party's start.
@@ -80,7 +83,7 @@ Clue scrolls, long and curved bones, champion scrolls and keys are excluded from
 
 - **All** shows the latest 50 eligible clan drops. **Mine** loads the latest 50 matching your current character name. Use **Find** to search the loaded entries by player, item or source.
 - **Rare+** filters the clan list to pets, drops worth at least 10M GP and drops with odds of 1 in 100 or rarer. **Pets** shows pets only. The thresholds in your settings control what you submit. They don’t filter other players’ drops.
-- The count, GP and **Clan top** cover all eligible clan drops in the last 24 hours, even on busy days. Hover over the totals for exact figures.
+- The count, GP and **Clan top** cover all eligible clan drops in the last 24 hours, even on busy days. Drops from special worlds may be listed without being counted. Hover over the totals for exact figures.
 - Click any drop for the date, UTC time and available screenshot. If staff remove a picture, the drop and its value stay in the log.
 - The panel reports pending and confirmed drops separately from screenshots. A local save failure means the plugin could not queue that drop. Keep your own evidence in that case.
 - The feed refreshes every minute while the Drops tab is open.
@@ -95,9 +98,9 @@ A paw with **Pet unidentified** means there wasn’t a clear match. **Duplicate*
 
 **Screenshot Drops** is off by default. When enabled, it captures the whole client and may include RuneLite party member names. The plugin signs each screenshot and the drop IDs it belongs to. Drops in the same frame share one picture. Anyone with the link can view it.
 
-If an image upload fails, the drop can still be logged. Screenshots over 8 MiB are skipped. You can also paste your own Discord webhook to post your drops to a channel.
+If an image upload fails, the drop can still be logged. A screenshot over 8 MiB is sent at half size. You can also paste your own Discord webhook to post your drops to a channel.
 
-Keep RuneLite's core **Loot Tracker** plugin enabled for raid and chest loot. A warning appears in the feed if it is inactive. Drops are queued on your computer and retried if the connection fails. Published capture rules refresh while you play.
+Keep RuneLite's core **Loot Tracker** plugin enabled for raid and chest loot. A warning appears in the feed if it is inactive. If a boss's drops never appear, turn on **Loot Tracker - Track loot** in the game's own settings, on mobile or the official client. Drops are queued on your computer and retried if the connection fails. Published capture rules refresh while you play.
 
 To stop logging new drops in the feed and in progress history, untick **Enable Drop Logging**. You can still read the clan feed.
 
@@ -109,7 +112,7 @@ Each Wise Old Man board shows its own last sync time when available. The clan re
 - **Collection log** shows the top 20 counts from the official OSRS hiscores via Wise Old Man. No upload is required for this board.
 - **Combat Achievements** shows the top 20 current members by uploaded points.
 - **Clan bests** shows recent records and up to three fastest times per activity, split by team size where available.
-- **GP this week** shows the value of logged drops and top contributors over the last seven days.
+- **GP this week** shows the value of drops logged on standard worlds, and the top contributors, over the last seven days.
 
 Click a card to search the board or choose a boss. When you're listed, your row is highlighted. Equal results on the displayed list share a place. If a board fails to load, the plugin keeps its previous results. Reopen the tab after 30 seconds to retry.
 
@@ -177,28 +180,18 @@ RuneLite settings, search **Final Boss**, then the cog icon.
 
 ## External services and privacy
 
-The plugin uses the clan's **Supabase** backend for membership and shared features, RuneLite's **hiscore client** for optional kill count lookups, and **Discord** only when you supply a webhook.
+The plugin uses the clan's **Supabase** backend for membership and shared features, RuneLite's **hiscore client** for optional kill count lookups, and **Discord** for your drop messages, only when you supply a webhook.
 
-- The plugin sends your character name and a temporary public key to FBClan. The server matches the name to a roster checked daily against Wise Old Man. The private key stays in memory. The plugin needs no passwords, game account hashes or Discord login.
-- A short-lived session renews while you play. The server stores a session token hash, a public key fingerprint, a WOM player ID and expiry information. Logging out clears the local session. If membership cannot be checked, use Retry in the panel.
+- The plugin contacts the clan server when RuneLite starts, so the server sees your IP address. At each login it sends your character name and a temporary public key, also for characters outside the clan. The server matches the name to a roster that is checked against Wise Old Man at least once a day. The private key stays in memory. The plugin needs no passwords, game account hashes or Discord login.
+- A short-lived session renews while you play. The server stores a session token hash, a public key fingerprint, a WOM player ID and expiry information. Logging out clears the local session. If membership can't be checked, the plugin tries again after 30 seconds, then less often, up to every 15 minutes.
 - The plugin signs each drop, PB batch, combat achievement update, history batch and party action with that login’s key. An unconfirmed drop stays on this computer. If the server cannot verify a pre-rename drop, the plugin keeps its original name and waits for another verified login before retrying it.
 - Progress history is tied to the verified Wise Old Man player ID. Pending history and the last values used to skip unchanged uploads are stored locally per RuneLite character in `finalboss-progress`. Temporary failures retry in the background. History uploads pause if the clan reaches its storage limit. Local storage is also limited, so long outages or closing the client abruptly can leave gaps.
 - Depending on what is enabled, shared records include your RSN, logged drops, PB times, combat achievement totals, and your LFG posts and applications.
+- Your parties also appear in the clan's Discord, with the names, roles, KC requirement, world, note and start time. Members who link their Discord account can apply, leave and manage parties there.
 - The existing shared feeds and rankings have public read endpoints. Detailed progress history is private. Only enable screenshots if you want to share everything visible in your client. Anyone with the image link can view it.
 - RuneLite stores your webhook URL in its settings. Final Boss sends drop notifications directly to Discord and keeps the URL out of the clan database.
 
 The roster confirms that a name belongs to a clan member. FBClan relies on the client to report the correct character, achievements and kill counts. A session cannot prove who controls a character.
-
-## Building from source
-
-Use **JDK 11 or newer**. The build targets Java 11.
-
-```sh
-./gradlew build
-./gradlew run
-```
-
-On Windows, use `gradlew.bat`. The `run` task opens a RuneLite development client with the plugin loaded. It connects to the live clan service.
 
 ## Credits
 

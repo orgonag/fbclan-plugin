@@ -20,7 +20,7 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 
 /**
- * The clan database (Supabase / PostgREST). The public anon key identifies
+ * The clan database (Supabase / PostgREST). The public key identifies
  * the project. The server must enforce access to data and storage.
  *
  * Only public reads use this client. Run network calls on the executor.
@@ -30,7 +30,7 @@ import okhttp3.Response;
 public class Supabase
 {
     public static final String PROJECT_URL = "https://rzhtoqadvbxylwjndnlo.supabase.co";
-    private static final String ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJ6aHRvcWFkdmJ4eWx3am5kbmxvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU2OTU5MDMsImV4cCI6MjA5MTI3MTkwM30.WzWJXS2cpvwnRVBQEroLTsu_iU0j_kkI1wSQhM8eJY0";
+    private static final String PUBLIC_KEY = "sb_publishable_YBcNEii1SPsjgGv4aMshbw_iZ1ZpblT";
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
 
     private final OkHttpClient http;
@@ -105,8 +105,7 @@ public class Supabase
     {
         return new Request.Builder()
             .url(url)
-            .header("apikey", ANON_KEY)
-            .header("Authorization", "Bearer " + ANON_KEY);
+            .header("apikey", PUBLIC_KEY);
     }
 
     // ------------------------------------------------------------ JSON

@@ -8,6 +8,7 @@ import com.github.orgonag.fbclan.lfg.PartyBoard;
 import java.time.Instant;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import net.runelite.client.game.ItemManager;
@@ -33,12 +34,12 @@ final class FormedCard
         this.run = run;
     }
 
-    JPanel view(FormedParty f, String rsn)
+    JPanel view(FormedParty f, String rsn, Instant now)
     {
         boolean host = f.isHostedBy(rsn);
-        boolean reopen = f.canReopen(Instant.now());
+        boolean reopen = f.canReopen(now);
         Card card = Theme.card(null);
-        JLabel when = Theme.text("Formed " + Theme.timeAgo(f.getFormedAt()) + " · hosted by " + f.getHostRsn()
+        JComponent when = Theme.wrap("Formed " + Theme.timeAgo(f.getFormedAt()) + " · hosted by " + f.getHostRsn()
             + (f.getScheduledFor() == null ? "" : " · for " + LfgUi.day(f.getScheduledFor())), Theme.SUB);
         card.add(LfgUi.head(items, f.getActivity(), f.title(), when, f.getMembers().size() + "/" + f.getCapacity()));
         LfgUi.world(card, f.getWorld());
@@ -50,13 +51,15 @@ final class FormedCard
             // No buttons once the server would refuse (3 h after forming / the start).
             if (reopen && host && !f.isHostedBy(m.getRsn()))
             {
-                action = LfgUi.small(Theme.button("Kick", Btn.Kind.DANGER,
-                    () -> run.accept(s -> board.kickFormed(s, f, m.getRsn()), "Couldn't kick — try again.")));
+                action = LfgUi.small(LfgUi.send(board, "Kick", Btn.Kind.DANGER, () -> {
+                    if (LfgUi.confirm(card, "Kick " + m.label() + " from your " + f.title() + " party?", "Keep", "Kick"))
+                        run.accept(s -> board.kickFormed(s, f, m.getRsn()), "Couldn't kick — try again.");
+                }));
                 action.setToolTipText("Puts the party back on the board without them");
             }
             else if (reopen && me && !host)
             {
-                action = LfgUi.small(Theme.button("Leave party", Btn.Kind.GHOST,
+                action = LfgUi.small(LfgUi.send(board, "Leave party", Btn.Kind.GHOST,
                     () -> run.accept(s -> board.leaveFormed(s, f), "Couldn't leave — try again.")));
                 action.setToolTipText("Puts the party back on the board without you");
             }
@@ -64,7 +67,7 @@ final class FormedCard
         }
         if (host)
         {
-            Btn remove = Theme.button("Remove", Btn.Kind.GHOST, () -> run.accept(s -> api.deleteFormed(s, f.getId()), "Couldn't remove — try again."));
+            Btn remove = LfgUi.send(board, "Remove", Btn.Kind.GHOST, () -> run.accept(s -> api.deleteFormed(s, f.getId()), "Couldn't remove — try again."));
             remove.setToolTipText("Hide this from the formed list now (the record is kept)");
             card.add(remove);
         }

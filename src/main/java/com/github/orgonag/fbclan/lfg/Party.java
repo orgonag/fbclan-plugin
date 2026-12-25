@@ -92,7 +92,7 @@ public class Party
             return status == Status.PENDING;
         }
 
-        // "Shok", or "Shok - M" for a name the host typed in.
+        // "Example", or "Example - M" for a name the host typed in.
         public String label()
         {
             return addedByHost ? rsn + " - M" : rsn;

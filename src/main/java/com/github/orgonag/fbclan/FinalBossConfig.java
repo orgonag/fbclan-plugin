@@ -29,7 +29,7 @@ public interface FinalBossConfig extends Config
         keyName = "chatColor",
         name = "Chat message color",
         description = "Color of the plugin's chat lines: the welcome message, LFG notifications and !lfg replies",
-        position = 0
+        position = -2
     )
     default Color chatColor()
     {
@@ -40,7 +40,7 @@ public interface FinalBossConfig extends Config
         keyName = "showKeyword",
         name = "Show keyword",
         description = "Show the current clan event keyword above chat. Hold Alt to move or resize it.",
-        position = 1
+        position = -1
     )
     default boolean showKeyword()
     {
@@ -159,7 +159,7 @@ public interface FinalBossConfig extends Config
         keyName = "lfgNewPostAnnouncements",
         name = "Announce new parties in chat",
         description = "Post a chat line whenever anyone (you included) creates a party, e.g. "
-            + "\"Example Host created a party of 4 for ToB (ASAP)\". Needs Party chat notifications on.",
+            + "\"Example Host created a party of 4 for TOB (ASAP)\". Needs Party chat notifications on.",
         section = lfgSection,
         position = 3
     )

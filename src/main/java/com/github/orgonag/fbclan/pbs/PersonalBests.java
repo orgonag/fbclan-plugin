@@ -18,6 +18,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.regex.Pattern;
 import javax.inject.Inject;
+import javax.inject.Named;
 import javax.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.client.config.ConfigManager;
@@ -56,7 +57,7 @@ public class PersonalBests
 
     @Inject
     public PersonalBests(FinalBossConfig config, Clan clan, ConfigManager configManager,
-                         ScheduledExecutorService executor, Gson gson)
+                         @Named("finalboss") ScheduledExecutorService executor, Gson gson)
     {
         this.config = config;
         this.clan = clan;

@@ -48,8 +48,7 @@ class HostWizard
     private static final String[] STEPS = {"Activity", "Requirements", "Details"};
     private static final List<String> RUN_TYPES = Arrays.asList("Normal", "Learner", "Teacher");
     private final Killcounts killcounts;
-    private final String editingId;
-    private final long editingVersion;
+    private Party editing; // The post being edited, as last seen. Null for a new one.
     private final WhenPicker when;
     private final Function<Party, JComponent> preview;
     private final Consumer<HostWizard> onSubmit;
@@ -86,20 +85,19 @@ class HostWizard
     HostWizard(Window owner, Killcounts killcounts, Party initial, WhenPicker.Limits limits, Function<Party, JComponent> preview, Consumer<HostWizard> onSubmit)
     {
         this.killcounts = killcounts;
-        this.editingId = initial == null ? null : initial.getId();
-        this.editingVersion = editingId == null ? 0 : initial.getVersion();
+        this.editing = initial == null || initial.getId() == null ? null : initial;
         this.preview = preview;
         this.onSubmit = onSubmit;
-        this.when = new WhenPicker(editingId == null ? null : initial, limits);
+        this.when = new WhenPicker(editing, limits);
 
         descField.setToolTipText("Optional description (max " + Party.MAX_DESCRIPTION + " chars)");
         Theme.onEdit(descField, this::described);
         if (initial == null) sizeSpinner.setValue(activity().defaultPartySize());
         else populate(initial);
-        restored = initial != null && editingId == null;
+        restored = initial != null && editing == null;
         activityBox.addItemListener(e -> {
             if (e.getStateChange() != ItemEvent.SELECTED) return;
-            if (editingId == null) sizeSpinner.setValue(activity().defaultPartySize());
+            if (editing == null) sizeSpinner.setValue(activity().defaultPartySize());
             if (restored)
             {
                 // Don't apply another boss's requirements to a quick post.
@@ -144,7 +142,7 @@ class HostWizard
         root.add(scroll, BorderLayout.CENTER);
         root.add(footer, BorderLayout.SOUTH);
 
-        dialog = new JDialog(owner, editingId != null ? "Final Boss · Edit your party" : "Final Boss · Host a party");
+        dialog = new JDialog(owner, editing != null ? "Final Boss · Edit your party" : "Final Boss · Host a party");
         dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
         dialog.getRootPane().registerKeyboardAction(e -> close(), KeyStroke.getKeyStroke("ESCAPE"), JComponent.WHEN_IN_FOCUSED_WINDOW);
         dialog.setContentPane(root);
@@ -161,10 +159,18 @@ class HostWizard
         return dialog.isDisplayable();
     }
 
-    // The id of the post being edited, else null.
-    String editingId()
+    boolean isEdit()
     {
-        return editingId;
+        return editing != null;
+    }
+
+    // Is this window still about that post? Players may come and go while the host types. The setup may not change.
+    boolean follow(Party post)
+    {
+        if (editing == null || post == null) return editing == post;
+        if (!post.getId().equals(editing.getId()) || !post.toJson().equals(editing.toJson())) return false;
+        editing = post;
+        return true;
     }
 
     void focus()
@@ -199,7 +205,7 @@ class HostWizard
         when.summarize();
     }
 
-    // Save against the version that populated the form, even if the board has refreshed.
+    // Save against the version last seen here, even if the board has refreshed.
     Party build(String hostRsn, int world)
     {
         try
@@ -221,8 +227,8 @@ class HostWizard
         Map<Role, Integer> counts = new EnumMap<>(Role.class);
         coxCounts.forEach((r, s) -> counts.put(r, (Integer) s.getValue()));
         Party party = Party.builder()
-            .id(editingId)
-            .version(editingVersion)
+            .id(editing == null ? null : editing.getId())
+            .version(editing == null ? 0 : editing.getVersion())
             .hostRsn(hostRsn)
             .activity(activity)
             .hardMode(hard)
@@ -291,9 +297,9 @@ class HostWizard
         back.setVisible(step > 0);
         details.setVisible(step == 0);
         quick.setVisible(step == 0);
-        quick.setText(editingId != null ? "Save now" : "Post now");
+        quick.setText(editing != null ? "Save now" : "Post now");
         next.setVisible(step > 0);
-        next.setText(step < STEPS.length - 1 ? "Next" : editingId != null ? "Save changes" : "Post party");
+        next.setText(step < STEPS.length - 1 ? "Next" : editing != null ? "Save changes" : "Post party");
         rebuild();
         dialog.repaint();
     }

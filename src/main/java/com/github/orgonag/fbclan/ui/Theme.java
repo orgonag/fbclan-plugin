@@ -86,7 +86,7 @@ final class Theme
 
     // ------------------------------------------------------------ threads
 
-    static final String REFRESH_FAILED = "Refresh failed. Previous data may be out of date.";
+    static final String REFRESH_FAILED = "Couldn't refresh. Anything shown may be out of date.";
 
     // Fetch on the executor. On the EDT, always deliver status, then apply successful results.
     static <T> void async(ScheduledExecutorService executor, Supplier<T> fetch, Consumer<T> apply, Consumer<String> status)
@@ -154,11 +154,24 @@ final class Theme
 
     static JLabel text(String s, Color color)
     {
-        JLabel l = new JLabel(s);
+        JLabel l = new JLabel();
+        // Before the text: a label given "<html>..." first draws it as a page and fetches its images.
         l.putClientProperty("html.disable", Boolean.TRUE);
+        l.setText(plain(s));
         l.setForeground(color);
         l.setFont(FontManager.getRunescapeSmallFont());
         return l;
+    }
+
+    // RuneLite's small font lacks these, and emoji. A Mac draws a box over them and the next letter.
+    private static String plain(String s)
+    {
+        Font font = FontManager.getRunescapeSmallFont();
+        return s.replace('\u2018', '\'').replace('\u2019', '\'').replace('\u201c', '"').replace('\u201d', '"')
+            .replace('\u2011', '-').replace('\u2013', '-').replace('\u2212', '-').replace('\u202f', ' ')
+            .replace('\u2022', '\u00b7').replace("\u2264", "<=").replace("\u2265", ">=").replace("\u2192", "->")
+            .codePoints().filter(font::canDisplay)
+            .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append).toString().trim();
     }
 
     static JLabel bold(String s, Color color)
@@ -221,7 +234,7 @@ final class Theme
     // Swing's HTML layout under-measures the RuneScape font and clips lines.
     static JTextArea wrap(String s, Color color)
     {
-        JTextArea t = new JTextArea(s);
+        JTextArea t = new JTextArea(plain(s));
         t.setLineWrap(true);
         t.setWrapStyleWord(true);
         t.setEditable(false);
@@ -299,10 +312,8 @@ final class Theme
             @Override
             public void replace(FilterBypass fb, int offset, int length, String text, AttributeSet attrs) throws BadLocationException
             {
-                if (fb.getDocument().getLength() - length + (text == null ? 0 : text.length()) <= max)
-                {
-                    super.replace(fb, offset, length, text, attrs);
-                }
+                int room = max - fb.getDocument().getLength() + length;
+                super.replace(fb, offset, length, text != null && text.length() > room ? text.substring(0, room) : text, attrs);
             }
 
             @Override

@@ -1,12 +1,12 @@
 package com.github.orgonag.fbclan.ui;
 
+import com.github.orgonag.fbclan.core.Names;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.util.Arrays;
-import java.util.Locale;
 import java.util.Map;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListCellRenderer;
@@ -150,13 +150,13 @@ class BoardWindow
         String bossName = index == 4 ? (String) bossBox.getSelectedItem() : null;
         LeaderboardsTab.Board board = tab.board(index, bossName == null || NEWEST.equals(bossName) ? null : bosses.get(bossName));
         LeaderboardsTab.Row mine = tab.mine(board);
-        String query = find.getText().trim().toLowerCase(Locale.ROOT);
+        String query = Names.player(find.getText());
         rows.removeAll();
         if (board.rows.isEmpty()) rows.add(Theme.centered(board.empty));
         int shown = 0;
         for (LeaderboardsTab.Row r : board.rows)
         {
-            if (!query.isEmpty() && !r.name.toLowerCase(Locale.ROOT).contains(query)) continue;
+            if (!Names.player(r.name).contains(query)) continue;
             shown++;
             rows.add(line(r, r == mine));
         }
@@ -169,7 +169,7 @@ class BoardWindow
     private static JPanel line(LeaderboardsTab.Row r, boolean mine)
     {
         // Rank 0 = an unranked list (newest clan bests).
-        JLabel rank = Theme.bold(r.rank > 0 ? Integer.toString(r.rank) : "\u2022", LeaderboardsTab.placeColor(r.rank));
+        JLabel rank = Theme.bold(r.rank > 0 ? Integer.toString(r.rank) : "·", LeaderboardsTab.placeColor(r.rank));
         rank.setPreferredSize(new Dimension(28, 22));
         JPanel east = Theme.row(r.tier == null || r.tier.isEmpty() ? null : LeaderboardsTab.tierBadge(r.tier), null, Theme.bold(r.value, Theme.GOLD));
         JPanel row = Theme.row(rank, mine ? Theme.bold(r.name + "  (you)", Theme.TEXT) : Theme.text(r.name, Theme.SOFT), east);

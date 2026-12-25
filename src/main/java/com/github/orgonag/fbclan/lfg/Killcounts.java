@@ -145,13 +145,6 @@ public class Killcounts
             return;
         }
         List<HiscoreSkill> skills = activity.hiscoreSkills();
-        if (skills.isEmpty())
-        {
-            // No hiscore entry for this activity: a known "unranked".
-            cache.put(key, CompletableFuture.completedFuture(new Hiscore(-1, -1, false, System.currentTimeMillis())));
-            onDone.run();
-            return;
-        }
         CompletableFuture<Hiscore> next;
         try
         {

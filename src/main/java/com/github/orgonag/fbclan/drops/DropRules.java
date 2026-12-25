@@ -2,12 +2,8 @@ package com.github.orgonag.fbclan.drops;
 
 import com.github.orgonag.fbclan.core.Names;
 import java.text.NumberFormat;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashSet;
 import java.util.Locale;
 import java.util.OptionalDouble;
-import java.util.Set;
 
 /** What counts as a loggable drop. Pure rules; no I/O. */
 public final class DropRules
@@ -23,16 +19,10 @@ public final class DropRules
     private static final String PET_BACKPACK = "You feel something weird sneaking into your backpack";
     private static final String PET_DUPLICATE = "You have a funny feeling like you would have been followed";
 
-    // Loot the core Loot Tracker reports as an NPC record with no NPC-kill
-    // event (it comes from a reward chest): picked up from the tracker's
-    // own event instead. Same list Dink keeps.
     private static final String GAUNTLET_BOSS = "Crystalline Hunllef";
     private static final String CORRUPTED_GAUNTLET_BOSS = "Corrupted Hunllef";
     public static final String GAUNTLET = "The Gauntlet";
     public static final String CORRUPTED_GAUNTLET = "The Corrupted Gauntlet";
-    public static final Set<String> CHEST_LOOT_NPCS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-        GAUNTLET_BOSS, CORRUPTED_GAUNTLET_BOSS, "The Whisperer", "Araxxor",
-        "Branda the Fire Queen", "Eldric the Ice King")));
 
     private DropRules()
     {

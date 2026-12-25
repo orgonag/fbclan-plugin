@@ -39,6 +39,9 @@ public class ProgressCollector
     private static final Pattern UNLOCK = Pattern.compile(
         "(New item added to your collection log|Congratulations, you've completed an? "
         + "(?:easy|medium|hard|elite|master|grandmaster) combat task): (?:@[a-z0-9_]+@)?(.+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern LABEL = Pattern.compile("[a-zA-Z0-9 '\"()\\[\\],.\\-:!/?&+%_]{1,120}");
+    private static final Pattern UNSAFE = Pattern.compile("(?i)//|\\]\\(|__|\\b(?:https?|ftp|data|javascript|mailto):"
+        + "|www\\.|[a-z0-9]\\.[a-z]{2,}\\b|\\d+\\.\\d+\\.\\d+\\.\\d+");
     private static final Map<String, String> BOSSES = new HashMap<>();
     static
     {
@@ -88,17 +91,19 @@ public class ProgressCollector
             && client.getLocalPlayer() != null && Names.same(session.getRsn(), client.getLocalPlayer().getName());
     }
 
-    private static JsonObject event(String type)
+    private JsonObject event(String type)
     {
         JsonObject row = new JsonObject();
         row.addProperty("type", type);
-        row.addProperty("at", System.currentTimeMillis());
+        row.addProperty("at", clan.now());
         return row;
     }
 
-    private static boolean valid(String value)
+    // The server refuses a whole batch if one label in it could be more than plain text.
+    static boolean valid(String value)
     {
-        return ProgressValidation.label(value);
+        return value.equals(value.trim()) && LABEL.matcher(value).matches()
+            && value.chars().anyMatch(Character::isLetterOrDigit) && !UNSAFE.matcher(value).find();
     }
 
     // One settled baseline per verified session. Then use the existing 50-tick retry cadence.
@@ -202,7 +207,6 @@ public class ProgressCollector
         queue.record(session, row);
     }
 
-    // Both loot hooks go through the Drop Logger's existing mutually exclusive source routing.
     public void onLoot(String source, Collection<ItemStack> stacks)
     {
         Session session = clan.snapshot();

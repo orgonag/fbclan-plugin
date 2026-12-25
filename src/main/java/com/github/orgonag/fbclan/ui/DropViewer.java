@@ -15,11 +15,13 @@ import java.time.format.DateTimeFormatter;
 import java.util.Iterator;
 import java.util.Locale;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
 import javax.imageio.stream.MemoryCacheImageInputStream;
 import javax.inject.Inject;
+import javax.inject.Named;
 import javax.inject.Singleton;
 import javax.swing.BorderFactory;
 import javax.swing.ImageIcon;
@@ -59,9 +61,9 @@ public class DropViewer
     private String showing;
 
     @Inject
-    DropViewer(OkHttpClient http, ScheduledExecutorService executor, DropIcons icons)
+    DropViewer(OkHttpClient http, @Named("finalboss") ScheduledExecutorService executor, DropIcons icons)
     {
-        this.http = http.newBuilder().followRedirects(false).build();
+        this.http = http.newBuilder().callTimeout(20, TimeUnit.SECONDS).followRedirects(false).build();
         this.executor = executor;
         this.icons = icons;
     }

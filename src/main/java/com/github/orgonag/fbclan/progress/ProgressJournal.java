@@ -7,6 +7,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.IOException;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -31,30 +32,35 @@ final class ProgressJournal
     {
         String key = key(profile);
         path = directory.resolve(key + ".json");
-        if (Files.exists(path))
+        JsonObject saved = Files.exists(path) ? read(key) : null;
+        if (saved == null)
         {
-            long length = Files.size(path);
-            if (length > MAX_FILE) throw new IOException("Oversized progress journal");
-            estimatedBytes = (int) length;
-            state = new JsonParser().parse(Files.readString(path)).getAsJsonObject();
-            if (!key.equals(state.get("profile").getAsString()) || state.get("version").getAsInt() != 1
-                || !state.get("seen").isJsonObject()) throw new IOException("Unrecognized progress journal");
-            for (JsonElement event : state.getAsJsonArray("pending"))
-                if (!ProgressValidation.event(event.getAsJsonObject())) throw new IOException("Invalid event");
-            for (JsonElement batch : state.getAsJsonArray("held"))
-                if (!ProgressValidation.batch(batch.getAsJsonObject())) throw new IOException("Invalid held batch");
-            if (state.has("flight") && !ProgressValidation.batch(state.getAsJsonObject("flight")))
-                throw new IOException("Invalid batch");
+            saved = new JsonObject();
+            saved.addProperty("version", 1);
+            saved.addProperty("profile", key);
+            saved.add("pending", new JsonArray());
+            saved.add("seen", new JsonObject());
+            saved.add("held", new JsonArray());
         }
-        else
+        state = saved;
+    }
+
+    // A power cut can leave a damaged file. Set it aside and start again, or history would stop for good.
+    private JsonObject read(String key) throws IOException
+    {
+        try
         {
-            state = new JsonObject();
-            state.addProperty("version", 1);
-            state.addProperty("profile", key);
-            state.add("pending", new JsonArray());
-            state.add("seen", new JsonObject());
-            state.add("held", new JsonArray());
+            JsonObject saved = new JsonParser().parse(Files.readString(path)).getAsJsonObject();
+            if (key.equals(saved.get("profile").getAsString()) && saved.get("version").getAsInt() == 1
+                && saved.get("seen").isJsonObject() && saved.get("pending").isJsonArray() && saved.get("held").isJsonArray())
+            {
+                estimatedBytes = (int) Files.size(path);
+                return saved;
+            }
         }
+        catch (CharacterCodingException | RuntimeException ignored) { }
+        Files.move(path, path.resolveSibling(path.getFileName() + "." + UUID.randomUUID() + ".invalid"));
+        return null;
     }
 
     static String key(String profile)
@@ -82,7 +88,6 @@ final class ProgressJournal
     // Reconnects and world hops often replay identical absolute values.
     boolean add(JsonObject event)
     {
-        if (!ProgressValidation.event(event)) throw new IllegalArgumentException("Invalid event");
         JsonArray pending = state.getAsJsonArray("pending");
         // Leave room for the deduplication keys, batch envelopes and receipt bookkeeping.
         int cost = event.toString().getBytes(StandardCharsets.UTF_8).length + 1024;

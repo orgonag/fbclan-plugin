@@ -29,8 +29,8 @@ import net.runelite.client.callback.ClientThread;
  * offline, moved starts, reminders, and posts forming, expiring or being
  * disbanded, plus the clan-wide new-post line. A snapshot diff needs no
  * server state, so an outage can't produce wrong lines. The player's own
- * leaves and kicks are recorded just before they are sent (on the same
- * single executor thread as the poll), so they are never announced back.
+ * leaves and kicks in this client are recorded just before they are sent (on
+ * the same single worker thread as the poll), so they are never announced back.
  */
 @Singleton
 public class PartyNotifier
@@ -109,7 +109,7 @@ public class PartyNotifier
         return partyId + "|" + Names.normalize(rsn);
     }
 
-    // Executor, after each successful fetch. `online`: normalized names in
+    // Executor, after each successful fetch. `online`: Names.player keys in
     // clan chat, empty when the client can't tell.
     void onSnapshot(List<Party> now, List<FormedParty> formedNow, Session session, Set<String> online)
     {
@@ -151,6 +151,12 @@ public class PartyNotifier
             {
                 // Establish the baseline without replaying earlier activity.
                 offline(now, rsn, online, new ArrayList<>());
+                // Except what still needs the host: people may have applied while they were away.
+                for (Party p : now)
+                {
+                    int waiting = p.isHostedBy(rsn) ? p.pending().size() : 0;
+                    if (waiting > 0) messages.add(waiting + (waiting == 1 ? " player is" : " players are") + " waiting on your " + p.title() + " party.");
+                }
             }
             // This snapshot already reflects every recorded leave/kick.
             selfLeft.clear();
@@ -169,7 +175,7 @@ public class PartyNotifier
 
     // Posts that appeared since the last poll, the player's own included
     // so everyone sees the same line: "Example Host created a party of 4 for
-    // ToB (ASAP)." Posts made while this player was offline are on the
+    // TOB (ASAP)." Posts made while this player was offline are on the
     // board already and aren't replayed.
     private static void newPosts(Map<String, Party> prev, List<Party> now, Set<String> reopened, List<String> out)
     {
@@ -272,12 +278,12 @@ public class PartyNotifier
             {
                 out.add(p.getHostRsn() + " declined your " + p.title() + " application.");
             }
-            // Gone without leaving: kicked. Only a seated member is told; a
-            // pending application also disappears quietly when the player
-            // joins another ASAP party.
+            // Gone without leaving here: kicked, or they left on Discord. Only a
+            // seated member is told; a pending application also disappears
+            // quietly when the player joins another ASAP party.
             else if (mine == null && mineBefore != null && !selfLeft.remove(p.getId()) && mineBefore.isAccepted())
             {
-                out.add("You were kicked from " + p.getHostRsn() + "'s " + p.title() + " party.");
+                out.add("You're no longer in " + p.getHostRsn() + "'s " + p.title() + " party.");
             }
         }
         // Parties that vanished. Members of one that formed hear it from the
@@ -287,7 +293,7 @@ public class PartyNotifier
             if (now.containsKey(before.getId())) continue;
             FormedParty formedAs = formedFrom.get(before.getId());
             boolean formed = formedAs != null;
-            boolean expired = before.getExpiresAt() != null && !Instant.now().plus(EXPIRY_SLACK).isBefore(before.getExpiresAt());
+            boolean expired = before.getExpiresAt() != null && !now().plus(EXPIRY_SLACK).isBefore(before.getExpiresAt());
             if (before.isHostedBy(rsn))
             {
                 if (!formed && expired) out.add("Your " + before.title() + " post expired without filling.");
@@ -307,15 +313,15 @@ public class PartyNotifier
         }
     }
 
-    // The host's view: new applicants, and seated members who left
-    // (anyone gone that the host didn't kick).
+    // The host's view: new applicants, and seated members who are gone
+    // (they left, or the host kicked them on Discord).
     private void hostLines(Party p, Party before, List<String> out)
     {
         for (Party.Applicant a : p.pending())
         {
-            // New, or back after being declined.
+            // New, or back after leaving or being declined, or asking for another role.
             Party.Applicant was = before == null ? null : before.applicantFor(a.getRsn());
-            if (was == null || was.getStatus() == Party.Status.DECLINED)
+            if (was == null || !was.isPending() || was.getRole() != a.getRole())
             {
                 out.add(a.getRsn() + " applied to your " + p.title() + " party"
                     + (a.getRole() == null ? "" : " as " + a.getRole().getDisplayName())
@@ -327,7 +333,7 @@ public class PartyNotifier
         {
             if (p.seatFor(a.getRsn()) == null && !kicked.remove(member(p.getId(), a.getRsn())))
             {
-                out.add(a.getRsn() + " left your " + p.title() + " party.");
+                out.add(a.getRsn() + " is no longer in your " + p.title() + " party.");
             }
         }
     }
@@ -348,7 +354,7 @@ public class PartyNotifier
             {
                 String key = member(p.getId(), a.getRsn());
                 current.add(key);
-                if (online.contains(Names.normalize(a.getRsn())))
+                if (online.contains(Names.player(a.getRsn())))
                 {
                     seenOnline.add(key);
                     missingSince.remove(key);
@@ -373,7 +379,7 @@ public class PartyNotifier
     // members, and one "didn't fill" to the host once the time passes.
     private void reminders(List<Party> now, Session session, List<String> out)
     {
-        Instant t = Instant.now();
+        Instant t = now();
         Instant cutoff = t.plus(Duration.ofMinutes(15));
         startingSoon.values().removeIf(at -> !at.isAfter(t));
         for (Party p : now)
@@ -405,7 +411,7 @@ public class PartyNotifier
     {
         boolean chat = config.lfgPartyNotifications();
         boolean desktop = config.lfgDesktopNotifications();
-        Instant now = Instant.now();
+        Instant now = now();
         Instant start = party.getScheduledFor();
         if ((!chat && !desktop) || !start.isAfter(now)) return;
         synchronized (this)
@@ -417,6 +423,12 @@ public class PartyNotifier
             + Math.max(1, minutes) + " min" + world(party.getWorld()) + ".";
         if (chat) print(message);
         if (desktop) notifier.notify("Final Boss LFG: " + message);
+    }
+
+    // The server's clock: this computer's may be wrong.
+    private Instant now()
+    {
+        return Instant.ofEpochMilli(clan.now());
     }
 
     private static String world(Integer world)

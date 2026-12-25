@@ -209,12 +209,12 @@ public class PartyApi
             case "already_applied": return "They have just applied. Accept them from the list above.";
             case "party_full": return "Party is full.";
             case "party_missing": return "This party is no longer available.";
-            case "party_changed": return "This party changed. Refresh and try again.";
+            case "party_changed": return "This party changed. Check the board and try again.";
             default:
-                if (result.getHttpStatus() == 409) return "This party changed. Refresh and try again.";
+                if (result.getHttpStatus() == 409) return "This party changed. Check the board and try again.";
                 if (result.getHttpStatus() == 404 && "not_found".equals(Supabase.str(reply, "status")))
                     return "This party is no longer available.";
-                return "";
+                return Supabase.str(reply, "refusal"); // The party rules' own sentence, never a database error.
         }
     }
 }

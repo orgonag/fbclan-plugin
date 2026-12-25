@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.util.Date;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import okhttp3.Call;
@@ -27,10 +28,17 @@ final class Membership
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
     private static final MediaType PNG = MediaType.parse("image/png");
     private final transient Set<Call> pending = ConcurrentHashMap.newKeySet();
-    private transient ProofSigner signer;
+    private transient volatile ProofSigner signer;
     transient volatile String token;
     private volatile boolean closed;
+    private volatile Date refusedAt; // The server's time on the last refused proof.
     volatile long expiresMs;
+
+    long skewMs()
+    {
+        ProofSigner proofs = signer;
+        return proofs == null ? 0 : proofs.skewMs();
+    }
 
     void clearToken()
     {
@@ -46,23 +54,29 @@ final class Membership
     }
 
     // Null indicates a temporary outage. Neither credentials nor server errors are logged.
-    Clan.Status check(OkHttpClient http, String name, boolean renew)
+    Clan.Status check(OkHttpClient http, String name)
     {
         if (closed) return null;
         try
         {
             if (signer == null) signer = new ProofSigner();
-            String bearer = renew ? token : null;
-            ApiResult result = renew
-                ? post(http, "renew", bearer, RequestBody.create(TEXT, ""), null, signer.renew(bearer))
-                : post(http, "enroll", null, RequestBody.create(TEXT, name), null, signer.enroll(name));
+            if (System.currentTimeMillis() >= expiresMs) token = null; // Slept through the renewal, or the clock moved.
+            ApiResult result = login(http, name);
+            // A wrong PC clock fails every proof, and a lost renewal reply leaves a token the server
+            // has replaced. Sign in once more, on the server's time.
+            if (result.getHttpStatus() == 401 && (signer.adjust(refusedAt) || token != null))
+            {
+                token = null;
+                result = login(http, name);
+            }
             if (result.getHttpStatus() == 403) return Clan.Status.NOT_MEMBER;
             if (result.getHttpStatus() == 401) return Clan.Status.ERROR;
+            if (result.getHttpStatus() == 410) return Clan.Status.UPDATE; // This version's backend is gone.
             JsonObject body = result.object();
             if (closed || !result.delivered() || body == null || body.size() != 2
                 || !body.getAsJsonPrimitive("token").isString() || !body.getAsJsonPrimitive("expiresMs").isNumber()) return null;
             String next = body.get("token").getAsString();
-            long expiry = body.get("expiresMs").getAsLong();
+            long expiry = body.get("expiresMs").getAsLong() - signer.skewMs(); // On this computer's clock.
             long remaining = expiry - System.currentTimeMillis();
             if (!next.matches("[0-9a-f]{64}") || remaining <= RENEW_EARLY_MS || remaining > MAX_LIFETIME_MS) return null;
             expiresMs = expiry;
@@ -73,6 +87,14 @@ final class Membership
         {
             return null;
         }
+    }
+
+    private ApiResult login(OkHttpClient http, String name) throws GeneralSecurityException, IOException
+    {
+        String bearer = token;
+        return bearer == null
+            ? post(http, "enroll", null, RequestBody.create(TEXT, name), null, signer.enroll(name))
+            : post(http, "renew", bearer, RequestBody.create(TEXT, ""), null, signer.renew(bearer));
     }
 
     ApiResult write(OkHttpClient http, String bearer, String rpc, String body)
@@ -122,6 +144,7 @@ final class Membership
             try (Response response = call.execute())
             {
                 int code = response.code();
+                if (code == 401) refusedAt = response.headers().getDate("Date");
                 if (code != 200 && code != 409 && code != 404 && code != 422) return new ApiResult(code, null, null);
                 if (response.body() == null) return new ApiResult(code, null, null);
                 byte[] bytes = response.body().byteStream().readNBytes(1025);

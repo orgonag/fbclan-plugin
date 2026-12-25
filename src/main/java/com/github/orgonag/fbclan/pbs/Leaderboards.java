@@ -30,7 +30,7 @@ public class Leaderboards
 
     private final Supabase db;
     private volatile List<Entry> board = Collections.emptyList();
-    private volatile List<Entry> recent = Collections.emptyList();
+    private volatile List<Entry> recent; // Null until the first good reply.
 
     @Inject
     public Leaderboards(Supabase db)

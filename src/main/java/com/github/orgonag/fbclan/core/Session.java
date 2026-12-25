@@ -10,9 +10,4 @@ public class Session
     String rsn;
     String profile;
     boolean verified;
-
-    public boolean canUpload()
-    {
-        return verified && rsn != null && profile != null;
-    }
 }

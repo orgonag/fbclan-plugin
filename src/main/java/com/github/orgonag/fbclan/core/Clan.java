@@ -6,6 +6,7 @@ import java.util.EnumSet;
 import java.util.concurrent.*;
 import java.util.function.BiFunction;
 import javax.inject.Inject;
+import javax.inject.Named;
 import javax.inject.Singleton;
 import net.runelite.api.*;
 import net.runelite.client.callback.ClientThread;
@@ -18,11 +19,13 @@ import okhttp3.OkHttpClient;
 @Singleton
 public class Clan
 {
-    public enum Status { VERIFYING, MEMBER, NOT_MEMBER, ERROR }
+    public enum Status { VERIFYING, MEMBER, NOT_MEMBER, ERROR, UPDATE }
     public interface Listener { void onStatus(Status status); }
     private static final EnumSet<WorldType> SPECIAL_WORLDS = EnumSet.of(
         WorldType.SEASONAL, WorldType.DEADMAN, WorldType.TOURNAMENT_WORLD, WorldType.BETA_WORLD,
         WorldType.QUEST_SPEEDRUNNING, WorldType.NOSAVE_MODE, WorldType.FRESH_START_WORLD, WorldType.PVP_ARENA);
+    private static final long FIRST_RETRY_MS = 30_000L;
+    private static final long LAST_RETRY_MS = 15 * 60_000L;
     private final Client client;
     private final ClientThread clientThread;
     private final ScheduledExecutorService executor;
@@ -33,12 +36,14 @@ public class Clan
     private volatile Listener listener = s -> {};
     private Future<?> delayed;
     private Future<?> renewal;
-    private transient Membership membership = new Membership();
+    private transient volatile Membership membership = new Membership();
     private volatile long expiresMs;
     private boolean checking;
+    private volatile boolean refused; // The roster's last answer was no.
+    private long retryMs = FIRST_RETRY_MS;
 
     @Inject
-    public Clan(Client client, ClientThread clientThread, ScheduledExecutorService executor,
+    public Clan(Client client, ClientThread clientThread, @Named("finalboss") ScheduledExecutorService executor,
                 OkHttpClient http, ConfigManager configManager)
     {
         this.client = client;
@@ -52,9 +57,16 @@ public class Clan
     public void setListener(Listener listener) { this.listener = listener; }
     public Session snapshot() { return session; }
     public boolean current(Session captured) {
-        return enabled && captured != null && captured == session && captured.canUpload()
+        return enabled && captured != null && captured == session && captured.isVerified()
             && System.currentTimeMillis() < expiresMs;
     }
+    /** A known character the roster hasn't refused. Its drops wait on this computer until sign-in works. */
+    public boolean mayLog(Session captured)
+    {
+        return enabled && !refused && captured == session && captured.getRsn() != null;
+    }
+    /** Now, on the server's clock once a refused sign-in has shown this computer's to be wrong. */
+    public long now() { return System.currentTimeMillis() + membership.skewMs(); }
     // Commit a local sync marker without racing a login change. Never do network I/O here.
     public synchronized void ifCurrent(Session captured, Runnable update)
     {
@@ -92,14 +104,11 @@ public class Clan
     private synchronized void rejected(Session captured, String bearer)
     {
         // A previous request can finish after a successful renewal. Never invalidate its replacement.
-        if (captured != session || checking || bearer != membership.token) return;
-        if (renewal != null) renewal.cancel(false);
-        complete(captured, Status.ERROR);
+        if (captured == session && !checking && bearer == membership.token) check(captured);
     }
 
     public String rsn() { return session.getRsn(); }
     public boolean isVerified() { return current(session); }
-    public boolean canUpload() { return current(session); }
     public synchronized void activate() { enabled = true; reset(); }
     public synchronized void deactivate() { enabled = false; reset(); listener = s -> {}; }
     public synchronized void reset()
@@ -111,6 +120,8 @@ public class Clan
         membership = new Membership();
         expiresMs = 0;
         checking = false;
+        refused = false;
+        retryMs = FIRST_RETRY_MS;
     }
     public synchronized void verifyAfter(long delaySeconds)
     {
@@ -118,7 +129,13 @@ public class Clan
         if (delayed != null) delayed.cancel(false);
         delayed = executor.schedule(() -> clientThread.invokeLater(() -> verifyLogin(captured, false)), delaySeconds, TimeUnit.SECONDS);
     }
-    public void verify()
+    /** Someone pressed Retry, so the waiting starts over from the shortest delay. */
+    public synchronized void verify()
+    {
+        retryMs = FIRST_RETRY_MS;
+        retry();
+    }
+    private void retry()
     {
         Session captured = session;
         clientThread.invokeLater(() -> verifyLogin(captured, true));
@@ -134,15 +151,17 @@ public class Clan
         String profile = Names.normalize(name).isEmpty() ? null : configManager.getRSProfileKey();
         if (profile == null)
         {
-            if (!retry) verifyAfter(1);
+            if (retry) retryLater();
+            else verifyAfter(1);
             return;
         }
         if (session.getRsn() != null)
         {
-            // A region load can fire LOGGED_IN again. Only Retry repeats a failed check.
+            // A region load can fire LOGGED_IN again. Only Retry and its timer repeat a failed check.
             if (Names.same(session.getRsn(), name) && profile.equals(session.getProfile()))
             {
                 if (retry) verify(captured);
+                else renew(captured); // A verified session only gets here once its time is up.
                 return;
             }
             reset();
@@ -159,18 +178,16 @@ public class Clan
 
     private synchronized void renew(Session captured)
     {
-        if (!enabled || captured != session || !captured.isVerified() || checking) return;
-        if (renewal != null) renewal.cancel(false);
-        if (System.currentTimeMillis() >= expiresMs) complete(captured, Status.ERROR);
-        else check(captured);
+        if (enabled && captured == session && captured.isVerified() && !checking) check(captured);
     }
 
     private void check(Session captured)
     {
         checking = true;
+        if (renewal != null) renewal.cancel(false); // The answer decides what comes next.
         Membership login = membership;
         executor.submit(() -> {
-            Status result = login.check(http, captured.getRsn(), captured.isVerified());
+            Status result = login.check(http, captured.getRsn());
             clientThread.invokeLater(() -> complete(captured, result));
         });
     }
@@ -179,10 +196,12 @@ public class Clan
     {
         if (!enabled || captured != session) return;
         checking = false;
+        if (result == Status.MEMBER || result == Status.NOT_MEMBER) refused = result == Status.NOT_MEMBER;
         long now = System.currentTimeMillis();
         if (result == Status.MEMBER && membership.expiresMs > now)
         {
             expiresMs = membership.expiresMs;
+            retryMs = FIRST_RETRY_MS;
             // Keep the same snapshot on renewal so existing polls and uploads stay valid.
             if (!captured.isVerified())
                 session = new Session(captured.getGeneration(), captured.getRsn(), captured.getProfile(), true);
@@ -199,12 +218,28 @@ public class Clan
         membership.clearToken();
         expiresMs = 0;
         session = new Session(captured.getGeneration(), captured.getRsn(), captured.getProfile(), false);
-        listener.onStatus(result == Status.NOT_MEMBER ? Status.NOT_MEMBER : Status.ERROR);
+        // Both answers are final. Asking again can't change them.
+        boolean answered = result == Status.NOT_MEMBER || result == Status.UPDATE;
+        if (!answered) retryLater();
+        listener.onStatus(answered ? result : Status.ERROR);
+    }
+
+    // Nothing is sent while locked, so an outage must not wait for someone to press Retry.
+    private void retryLater()
+    {
+        schedule(this::retry, retryMs);
+        retryMs = Math.min(retryMs * 2, LAST_RETRY_MS);
     }
 
     private void scheduleRenewal(Session captured, long delayMs)
     {
-        renewal = executor.schedule(() -> clientThread.invokeLater(() -> renew(captured)), delayMs, TimeUnit.MILLISECONDS);
+        schedule(() -> clientThread.invokeLater(() -> renew(captured)), delayMs);
+    }
+
+    private void schedule(Runnable next, long delayMs)
+    {
+        if (renewal != null) renewal.cancel(false);
+        renewal = executor.schedule(next, delayMs, TimeUnit.MILLISECONDS);
     }
 
     public boolean onStandardWorld()

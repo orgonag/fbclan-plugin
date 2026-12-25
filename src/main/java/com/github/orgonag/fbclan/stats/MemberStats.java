@@ -7,6 +7,7 @@ import com.google.gson.JsonObject;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import javax.inject.Inject;
+import javax.inject.Named;
 import javax.inject.Singleton;
 import net.runelite.api.Client;
 import net.runelite.api.gameval.VarbitID;
@@ -38,7 +39,7 @@ public class MemberStats
     private long sendingLogin;
 
     @Inject
-    public MemberStats(Client client, FinalBossConfig config, Clan clan, ScheduledExecutorService executor)
+    public MemberStats(Client client, FinalBossConfig config, Clan clan, @Named("finalboss") ScheduledExecutorService executor)
     {
         this.client = client;
         this.config = config;

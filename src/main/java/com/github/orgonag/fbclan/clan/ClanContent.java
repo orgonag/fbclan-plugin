@@ -59,8 +59,6 @@ public class ClanContent
     // A late fetch or queued greeting must not mark a new activation complete.
     private static final class Activation
     {
-        boolean notableLoaded;
-        boolean ignoredLoaded;
         long nextRules;
         long nextKeyword;
         volatile Session keywordOwner;
@@ -125,45 +123,25 @@ public class ClanContent
         return out;
     }
 
-    // Workers only. Startup and verification can overlap.
-    public void loadMissing()
-    {
-        load(false);
-    }
-
-    // Only active members poll, including when the sidebar is closed.
-    public void refresh()
-    {
-        load(true);
-    }
-
-    private synchronized void load(boolean refresh)
+    // Workers only. The item lists load before login. Everything else waits for a verified member.
+    public synchronized void refresh()
     {
         Activation state = activation;
         Session session = clan.snapshot();
-        if (refresh && !clan.current(session)) return;
         long now = System.currentTimeMillis();
-        boolean rulesDue = now >= state.nextRules;
-        if (rulesDue) state.nextRules = now + TimeUnit.MINUTES.toMillis(15);
-        if (rulesDue || !refresh && !state.ignoredLoaded)
+        if (now >= state.nextRules)
         {
-            Set<String> names = loadNames("ignored_items");
-            if (names != null && state == activation)
+            Set<String> ignored = loadNames("ignored_items");
+            Set<String> notable = ignored == null ? null : loadNames("notable_items");
+            if (state != activation) return;
+            if (ignored != null) ignoredItems = ignored;
+            if (notable != null)
             {
-                ignoredItems = names;
-                state.ignoredLoaded = true;
+                notableItems = notable;
+                state.nextRules = now + TimeUnit.MINUTES.toMillis(30); // After a failure, the next call tries again.
             }
         }
-        if (rulesDue || !refresh && !state.notableLoaded)
-        {
-            Set<String> names = loadNames("notable_items");
-            if (names != null && state == activation)
-            {
-                notableItems = names;
-                state.notableLoaded = true;
-            }
-        }
-        if (state != activation || !clan.current(session)) return;
+        if (!clan.current(session)) return;
         boolean keywordDue = config.showKeyword() && (state.keywordOwner != session || now >= state.nextKeyword);
         if (keywordDue || state.welcome == null && now >= state.nextKeyword) loadWelcome(state, session, keywordDue);
         if (!state.greeted && state.welcome != null && (!state.welcome.isEmpty() || !state.headline.isEmpty()))
@@ -206,10 +184,7 @@ public class ClanContent
                 state.keyword = keyword.matches("[A-Za-z0-9 _-]{0,32}") ? keyword : "";
             }
         }
-        // A server without the keyword column can still provide a greeting.
-        if (state.welcome != null) return;
-        if (rows == null) rows = db.getOrNull("welcome_message", "select=message&id=eq.1&limit=1");
-        if (rows == null || state != activation || !clan.current(session)) return;
+        if (rows == null || state.welcome != null) return;
         JsonObject row = rows.size() == 0 ? new JsonObject() : rows.get(0).getAsJsonObject();
         state.welcome = cap(chatText(Supabase.str(row, "message")), MAX_WELCOME);
         state.headline = chatText(Supabase.str(row, "news_headline"));

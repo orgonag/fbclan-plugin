@@ -38,6 +38,7 @@ public class Sidebar extends PluginPanel
     private static final String LOCKED = "LOCKED";
     private static final String MAIN = "MAIN";
 
+    private final Clan clan;
     private final CardLayout cards = new CardLayout();
     private final JPanel root = new JPanel(cards);
     private final JTextArea status = Theme.wrap("", Theme.SOFT);
@@ -59,6 +60,7 @@ public class Sidebar extends PluginPanel
                    PartiesTab parties, LeaderboardsTab leaderboards)
     {
         super(false);
+        this.clan = clan;
         this.announcements = announcements;
         this.dropLog = dropLog;
         this.parties = parties;
@@ -69,7 +71,7 @@ public class Sidebar extends PluginPanel
         // ---- locked card ----
         JPanel locked = Theme.stack(12);
         locked.setBorder(BorderFactory.createEmptyBorder(24, 16, 16, 16));
-        JLabel logo = new JLabel(new ImageIcon(ImageUtil.loadImageResource(FinalBossPlugin.class, "icon.png")));
+        JLabel logo = new JLabel(new ImageIcon(ImageUtil.loadImageResource(FinalBossPlugin.class, "logo.png")));
         logo.setHorizontalAlignment(SwingConstants.CENTER);
         JLabel title = Theme.heading("Final Boss");
         title.setHorizontalAlignment(SwingConstants.CENTER);
@@ -224,15 +226,22 @@ public class Sidebar extends PluginPanel
                 unlocked = true;
                 Tab active = tabPanels.get(activeTab);
                 if (active != announcements) announcements.refresh(); // Update the unread bell.
-                active.refresh();
+                if (active == announcements || active.isShowing()) active.refresh(); // Else when the panel opens.
                 return;
             case NOT_MEMBER:
-                status.setText("This character isn't on the verified roster.\n\nJust joined or changed your name? Try again after the daily roster update.");
+                String name = clan.rsn();
+                status.setText((name == null ? "This character" : name) + " isn't on the verified roster.\n\n"
+                    + "This panel is for members of the Final Boss group on Wise Old Man, alts included. "
+                    + "New here, or changed your name? Ask a leader to add this name. The roster updates daily.");
                 retry.setVisible(true);
                 break;
             case ERROR:
-                status.setText("Couldn't verify membership — click to retry.");
+                status.setText("Couldn't verify membership. Trying again automatically.\n\nDrops you log wait on this computer until it works.");
                 retry.setVisible(true);
+                break;
+            case UPDATE:
+                status.setText("This version of Final Boss has been retired. Restart RuneLite to get the update.");
+                retry.setVisible(false);
                 break;
             default:
                 status.setText("Verifying clan membership...");

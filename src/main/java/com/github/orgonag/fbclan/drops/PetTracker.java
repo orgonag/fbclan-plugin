@@ -29,7 +29,7 @@ final class PetTracker
     private final Client client;
     private final DropRates rates;
     private final ArrayDeque<Hint> hints = new ArrayDeque<>();
-    private Session owner;
+    private long owner = -1; // The login these hints belong to. It survives a late sign-in.
     private Kind pending;
     private int tick;
     private Set<Integer> inventory;
@@ -65,8 +65,9 @@ final class PetTracker
 
     private void select(Session session)
     {
-        if (session == owner) return;
-        owner = session;
+        long login = session == null ? -1 : session.getGeneration();
+        if (login == owner) return;
+        owner = login;
         inventory = null;
         next.clear();
         pending = null;

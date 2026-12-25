@@ -46,18 +46,28 @@ import net.runelite.client.game.ItemVariationMapping;
 public class DropRates
 {
     private static final String RESOURCE = "/com/github/orgonag/fbclan/npc_drops.json";
-    // Exact Loot Tracker event names with a single possible pet absent from the NPC tables.
-    private static final Map<String, Integer> EVENT_PETS = Map.of(
-        "Chambers of Xeric", ItemID.OLMPET,
-        "Theatre of Blood", ItemID.VERZIKPET,
-        "Tombs of Amascut", ItemID.WARDENPET_TUMEKEN,
-        "Reward cart (Wintertodt)", ItemID.PHOENIXPET,
-        "Supply crate (Wintertodt)", ItemID.PHOENIXPET,
-        "Reward pool (Tempoross)", ItemID.TEMPOROSSPET,
-        "Guardians of the Rift", ItemID.ABYSSALPET,
-        "Herbiboar", ItemID.HERBIBOARPET,
-        DropRules.GAUNTLET, ItemID.GAUNTLETPET,
-        DropRules.CORRUPTED_GAUNTLET, ItemID.GAUNTLETPET);
+    // Exact loot event names with a single possible pet absent from the NPC tables.
+    private static final Map<String, Integer> EVENT_PETS = Map.ofEntries(
+        Map.entry("Chambers of Xeric", ItemID.OLMPET),
+        Map.entry("Theatre of Blood", ItemID.VERZIKPET),
+        Map.entry("Tombs of Amascut", ItemID.WARDENPET_TUMEKEN),
+        Map.entry("Fractured Archive", ItemID.OCELLUSPET),
+        Map.entry("Fortis Colosseum", ItemID.SOLHEREDITPET),
+        Map.entry("Maggot King", ItemID.MAGGOTKINGPET),
+        Map.entry("Mad Angel", ItemID.MADANGELPET),
+        Map.entry("Brutus", ItemID.COWBOSSPET),
+        Map.entry("Demonic Brutus", ItemID.COWBOSSPET),
+        Map.entry("Shellbane gryphon", ItemID.GRYPHONBOSSPET),
+        Map.entry("Dusk", ItemID.DAWNPET),
+        Map.entry("Reward cart (Wintertodt)", ItemID.PHOENIXPET),
+        Map.entry("Supply crate (Wintertodt)", ItemID.PHOENIXPET),
+        Map.entry("Reward pool (Tempoross)", ItemID.TEMPOROSSPET),
+        Map.entry("Guardians of the Rift", ItemID.ABYSSALPET),
+        Map.entry("Herbiboar", ItemID.HERBIBOARPET),
+        Map.entry("Clue Scroll (Master)", ItemID.BLOODHOUND_PET),
+        Map.entry("Spoils of war", ItemID.SOULWARSPET_BLUE),
+        Map.entry(DropRules.GAUNTLET, ItemID.GAUNTLETPET),
+        Map.entry(DropRules.CORRUPTED_GAUNTLET, ItemID.GAUNTLETPET));
 
     private final ItemManager itemManager;
     private final Gson gson;

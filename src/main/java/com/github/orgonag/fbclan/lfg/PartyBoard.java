@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import javax.inject.Inject;
+import javax.inject.Named;
 import javax.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
@@ -29,10 +30,10 @@ import net.runelite.api.clan.ClanChannelMember;
 import net.runelite.client.callback.ClientThread;
 
 /**
- * The live state behind the LFG tab: the 30-second poll, the cached
+ * The live state behind the LFG tab: the poll, the cached
  * snapshot and every write. Each fetched snapshot goes to the
  * {@link PartyNotifier}; the tab only renders what this holds. All poll
- * and write work runs on RuneLite's single executor thread, one job at a
+ * and write work runs on the plugin's single worker thread, one job at a
  * time.
  */
 @Slf4j
@@ -66,7 +67,9 @@ public class PartyBoard
     private volatile List<Party> parties = Collections.emptyList();
     private volatile List<FormedParty> formed = Collections.emptyList();
     private volatile Set<String> online = Collections.emptySet();
-    private volatile int world;
+    private volatile boolean loaded; // A fetch has worked since start().
+    private volatile boolean watched; // The LFG tab is on screen.
+    private int quietTicks; // Polls skipped since the last fetch. Executor only.
     private volatile Listener listener = () -> {};
     private volatile boolean enabled;
     private volatile long epoch;
@@ -76,7 +79,7 @@ public class PartyBoard
 
     @Inject
     public PartyBoard(Client client, ClientThread clientThread, FinalBossConfig config, Clan clan, PartyApi api,
-                      PartyNotifier notifications, ScheduledExecutorService executor)
+                      PartyNotifier notifications, @Named("finalboss") ScheduledExecutorService executor)
     {
         this.client = client;
         this.clientThread = clientThread;
@@ -104,7 +107,7 @@ public class PartyBoard
         return formed;
     }
 
-    // Normalized names of clan members currently in the clan channel.
+    // Clan members currently in the clan channel, as Names.player keys.
     public Set<String> online()
     {
         return online;
@@ -112,7 +115,17 @@ public class PartyBoard
 
     public int world()
     {
-        return world;
+        return enabled ? client.getWorld() : 0;
+    }
+
+    public boolean loaded()
+    {
+        return loaded;
+    }
+
+    public void watch(boolean on)
+    {
+        watched = on;
     }
 
     public String refreshError()
@@ -172,10 +185,11 @@ public class PartyBoard
     {
         if (!config.enableLfg() || poll != null) return;
         enabled = true;
-        poll = executor.scheduleAtFixedRate(() -> {
+        // Fixed delay: a computer waking from sleep must not replay every poll it missed.
+        poll = executor.scheduleWithFixedDelay(() -> {
             try
             {
-                refresh();
+                if (!loaded || due()) refresh();
             }
             catch (Exception e)
             {
@@ -184,12 +198,24 @@ public class PartyBoard
         }, 0, 30, TimeUnit.SECONDS);
     }
 
+    // Every 30 s while the tab is open or the player is in a party, or in a formed one that can
+    // still re-open. Otherwise every minute.
+    private boolean due()
+    {
+        String rsn = clan.rsn();
+        Instant now = Instant.now();
+        boolean live = watched
+            || parties.stream().anyMatch(p -> p.isHostedBy(rsn) || p.applicantFor(rsn) != null)
+            || formed.stream().anyMatch(f -> f.includes(rsn) && f.canReopen(now));
+        return ++quietTicks >= (live ? 1 : 2);
+    }
+
     public synchronized void stop()
     {
         enabled = false;
+        loaded = false;
         epoch++;
         online = Collections.emptySet();
-        world = 0;
         refreshError = null;
         if (poll != null)
         {
@@ -210,6 +236,7 @@ public class PartyBoard
         Session session = clan.snapshot();
         long capturedEpoch = epoch;
         if (!enabled || !config.enableLfg() || !clan.current(session)) return;
+        quietTicks = 0;
         clientThread.invokeLater(() -> { if (enabled && capturedEpoch == epoch && clan.current(session)) readClient(); });
         PartyApi.Snapshot fetched = api.fetch();
         // Under the lock: stop() must not land between the check and the commit.
@@ -218,11 +245,12 @@ public class PartyBoard
             if (!enabled || capturedEpoch != epoch || !clan.current(session)) return;
             if (fetched == null)
             {
-                refreshError = "Board unavailable. Showing the last loaded parties.";
+                refreshError = "Board unavailable. Anything shown may be out of date.";
             }
             else
             {
                 refreshError = null;
+                loaded = true;
                 parties = fetched.getParties();
                 formed = fetched.getFormed();
                 notifications.onSnapshot(parties, formed, session, online);
@@ -238,30 +266,36 @@ public class PartyBoard
     {
         Session session = clan.snapshot();
         long capturedEpoch = epoch;
-        if (!enabled || !config.enableLfg() || !clan.current(session) || !writing.compareAndSet(false, true))
+        if (!enabled || !config.enableLfg() || !clan.current(session))
         {
-            onError.accept("Wait for the current action, or reconnect and refresh.");
+            onError.accept("That didn't go through. Wait a moment and try again.");
             return;
         }
+        if (!writing.compareAndSet(false, true)) return; // A second press. The first one is still on its way.
         listener.onChanged();
         executor.submit(() -> {
-            String outcome = "";
             try
             {
-                if (enabled && capturedEpoch == epoch && config.enableLfg() && clan.current(session)) outcome = action.apply(session);
-            }
-            catch (RuntimeException e)
-            {
-                log.warn("LFG action failed", e);
+                String outcome = "";
+                try
+                {
+                    if (enabled && capturedEpoch == epoch && config.enableLfg() && clan.current(session)) outcome = action.apply(session);
+                }
+                catch (RuntimeException e)
+                {
+                    log.warn("LFG action failed", e);
+                }
+                if (enabled && capturedEpoch == epoch && clan.current(session))
+                {
+                    onError.accept(outcome == null ? null : outcome.isEmpty() ? failure : outcome);
+                    refresh();
+                }
             }
             finally
             {
+                // Last: until the new list is in, the buttons would act on the old one.
                 writing.set(false);
-            }
-            if (enabled && capturedEpoch == epoch && clan.current(session))
-            {
-                onError.accept(outcome == null ? null : outcome.isEmpty() ? failure : outcome);
-                refresh();
+                listener.onChanged();
             }
         });
     }
@@ -296,7 +330,7 @@ public class PartyBoard
         return api.kickFormed(session, f.getId(), rsn);
     }
 
-    // Client thread: who is in the clan channel, and the current world.
+    // Client thread: who is in the clan channel.
     private void readClient()
     {
         Set<String> names = new HashSet<>();
@@ -305,12 +339,11 @@ public class PartyBoard
         {
             for (ClanChannelMember m : cc.getMembers())
             {
-                if (m.getName() != null) names.add(Names.normalize(m.getName()));
+                if (m.getName() != null) names.add(Names.player(m.getName()));
             }
         }
-        boolean changed = !online.equals(names) || world != client.getWorld();
+        boolean changed = !online.equals(names);
         online = Collections.unmodifiableSet(names);
-        world = client.getWorld();
         if (changed) listener.onChanged();
     }
 }

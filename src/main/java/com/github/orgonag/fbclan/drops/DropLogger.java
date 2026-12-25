@@ -40,6 +40,7 @@ import java.util.regex.Pattern;
 import javax.imageio.ImageIO;
 import javax.imageio.stream.MemoryCacheImageOutputStream;
 import javax.inject.Inject;
+import javax.inject.Named;
 import javax.inject.Singleton;
 import lombok.Value;
 import lombok.extern.slf4j.Slf4j;
@@ -52,6 +53,7 @@ import net.runelite.client.game.ItemStack;
 import net.runelite.client.party.PartyMember;
 import net.runelite.client.party.PartyService;
 import net.runelite.client.ui.DrawManager;
+import net.runelite.client.util.ImageUtil;
 import okhttp3.MediaType;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -101,7 +103,7 @@ public class DropLogger
     @Inject
     public DropLogger(Client client, FinalBossConfig config, Clan clan, ClanContent content, DropRates rates,
                       Supabase db, ItemManager itemManager, DrawManager drawManager, PartyService partyService,
-                      ScheduledExecutorService executor, okhttp3.OkHttpClient http)
+                      @Named("finalboss") ScheduledExecutorService executor, okhttp3.OkHttpClient http)
     {
         this.config = config;
         this.clan = clan;
@@ -132,7 +134,7 @@ public class DropLogger
     public void onLoot(String source, Collection<ItemStack> items)
     {
         Session session = clan.snapshot();
-        if (!clan.current(session) || !config.enableDropLogging())
+        if (!clan.mayLog(session) || !config.enableDropLogging())
         {
             return;
         }
@@ -177,20 +179,20 @@ public class DropLogger
     public void onChatMessage(ChatMessage event)
     {
         Session session = clan.snapshot();
-        if (clan.current(session) && config.enableDropLogging()) pets.message(session, event);
+        if (clan.mayLog(session) && config.enableDropLogging()) pets.message(session, event);
     }
 
     public void onInventoryChanged(ItemContainer inventory)
     {
         Session session = clan.snapshot();
-        if (clan.current(session) && config.enableDropLogging()) pets.inventory(session, inventory);
+        if (clan.mayLog(session) && config.enableDropLogging()) pets.inventory(session, inventory);
     }
 
     public void onTick()
     {
         if (!pets.pending()) return;
         Session session = clan.snapshot();
-        if (!clan.current(session) || !config.enableDropLogging())
+        if (!clan.mayLog(session) || !config.enableDropLogging())
         {
             pets.reset();
             return;
@@ -226,7 +228,7 @@ public class DropLogger
     private void dispatch(Session session, String source, List<Drop> drops)
     {
         String worldType = clan.onStandardWorld() ? "standard" : "special";
-        String occurred = Instant.now().toString();
+        String occurred = Instant.ofEpochMilli(clan.now()).toString();
         List<JsonObject> rows = new ArrayList<>();
         for (Drop d : drops)
         {
@@ -436,6 +438,16 @@ public class DropLogger
         return screenshotting(session) && clan.screenshot(session, events, png).acknowledged();
     }
 
+    private static byte[] png(BufferedImage image) throws IOException
+    {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (MemoryCacheImageOutputStream stream = new MemoryCacheImageOutputStream(out))
+        {
+            ImageIO.write(image, "png", stream);
+        }
+        return out.toByteArray();
+    }
+
     // `image` is this drop's own copy of the frame; the party line is drawn onto it.
     private byte[] encodeScreenshot(BufferedImage image, List<String> party)
     {
@@ -453,12 +465,10 @@ public class DropLogger
                 g.drawString(line, 10, 10 + fm.getAscent());
             }
             g.dispose();
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            try (MemoryCacheImageOutputStream stream = new MemoryCacheImageOutputStream(out))
-            {
-                if (!ImageIO.write(image, "png", stream)) return null;
-            }
-            return out.size() <= 8 * 1024 * 1024 ? out.toByteArray() : null;
+            byte[] png = png(image);
+            // Busy frames from big monitors pass the 8 MiB limit. Half the size is still readable.
+            return png.length <= 8 * 1024 * 1024 ? png
+                : png(ImageUtil.resizeImage(image, image.getWidth() / 2, image.getHeight() / 2));
         }
         catch (IOException | RuntimeException e)
         {

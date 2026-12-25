@@ -28,7 +28,7 @@ public class FormedParty
         Role role;
         boolean addedByHost;  // a name the host typed in: only a seat, never that player's
 
-        // "Shok", or "Shok - M" for a name the host typed in.
+        // "Example", or "Example - M" for a name the host typed in.
         public String label()
         {
             return addedByHost ? rsn + " - M" : rsn;
@@ -70,7 +70,7 @@ public class FormedParty
         return rsn != null && members.stream().anyMatch(m -> !m.isAddedByHost() && Names.same(m.getRsn(), rsn));
     }
 
-    // "Shok (Melee), Bud - M (Ranged), Pal"
+    // "Example (Melee), Friend - M (Ranged), Guest"
     public String roster()
     {
         StringBuilder sb = new StringBuilder();

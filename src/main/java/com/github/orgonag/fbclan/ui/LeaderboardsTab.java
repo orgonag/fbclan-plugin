@@ -88,7 +88,8 @@ public class LeaderboardsTab extends Tab
     private long refreshAfter; // EDT only.
 
     @Inject
-    public LeaderboardsTab(Leaderboards pbs, Dashboard dashboard, Clan clan, ScheduledExecutorService executor)
+    public LeaderboardsTab(Leaderboards pbs, Dashboard dashboard, Clan clan,
+                           @javax.inject.Named("finalboss") ScheduledExecutorService executor)
     {
         super("Leaderboards", executor);
         this.pbs = pbs;
@@ -135,7 +136,7 @@ public class LeaderboardsTab extends Tab
     {
         Board b = board(index, null);
         Card card = Theme.card(null);
-        card.add(Theme.row(null, Theme.caps(TITLES[index]), Theme.text(b.age.isEmpty() ? "›" : b.age + "  ›", Theme.SUB)));
+        card.add(Theme.row(null, Theme.caps(TITLES[index]), Theme.text(b.age.isEmpty() ? "»" : b.age + "  »", Theme.SUB)));
         if (b.rows.isEmpty())
         {
             card.add(Theme.text(b.empty, Theme.SUB));
@@ -171,12 +172,12 @@ public class LeaderboardsTab extends Tab
         if (index == 5)
         {
             Dashboard.GpWeek gp = dashboard.gpWeek();
-            return "Clan: " + Dashboard.shortNumber(gp.getTotalGp()) + " GP · " + gp.getDropCount() + " drops";
+            return gp == null ? null : "Clan: " + Dashboard.shortNumber(gp.getTotalGp()) + " GP · " + gp.getDropCount() + " drops";
         }
         if (index == 4)
         {
             List<Entry> recent = pbs.recent();
-            return recent.isEmpty() ? null : "Newest " + Theme.timeAgo(recent.get(0).getAchievedAt());
+            return recent == null || recent.isEmpty() ? null : "Newest " + Theme.timeAgo(recent.get(0).getAchievedAt());
         }
         Row mine = mine(b);
         return mine == null ? null : "You: #" + mine.rank + " · " + mine.value;
@@ -184,10 +185,10 @@ public class LeaderboardsTab extends Tab
 
     Row mine(Board b)
     {
-        String rsn = clan.rsn();
+        String me = Names.player(clan.rsn());
         for (Row r : b.rows)
         {
-            if (rsn != null && r.rsn != null && Names.same(r.rsn, rsn)) return r;
+            if (!me.isEmpty() && me.equals(Names.player(r.rsn))) return r;
         }
         return null;
     }
@@ -208,6 +209,7 @@ public class LeaderboardsTab extends Tab
                     "Waiting for the Wise Old Man sync.");
             case 3:
             {
+                if (dashboard.caBoard() == null) return unloaded("uploaded by members' clients");
                 List<Row> rows = new ArrayList<>();
                 Ranker rank = new Ranker();
                 for (Dashboard.CaEntry e : dashboard.caBoard())
@@ -218,6 +220,7 @@ public class LeaderboardsTab extends Tab
             }
             case 4:
             {
+                if (boss == null && pbs.recent() == null) return unloaded("newest first");
                 List<Row> rows = new ArrayList<>();
                 if (boss == null)
                 {
@@ -240,6 +243,7 @@ public class LeaderboardsTab extends Tab
             }
             default:
             {
+                if (dashboard.gpWeek() == null) return unloaded("logged drops");
                 return new Board(named(dashboard.gpWeek().getTop(), v -> Dashboard.shortNumber((long) v)),
                     "No logged drops in the last 7 days.", "logged drops (1M+/notables) · last 7 days");
             }
@@ -260,8 +264,13 @@ public class LeaderboardsTab extends Tab
     private Board wom(String metric, DoubleFunction<String> fmt, String caption, String empty)
     {
         Dashboard.Feed feed = dashboard.feed(metric);
-        if (feed == null) return new Board(Collections.emptyList(), "waiting for WOM sync", caption);
+        if (feed == null) return unloaded(caption);
         return new Board(named(feed.getEntries(), fmt), empty, caption, Theme.timeAgo(feed.getUpdatedAt()));
+    }
+
+    private static Board unloaded(String caption)
+    {
+        return new Board(Collections.emptyList(), "Not loaded yet.", caption);
     }
 
     private static List<Row> named(List<Named> entries, DoubleFunction<String> fmt)
@@ -281,10 +290,10 @@ public class LeaderboardsTab extends Tab
         return rank >= 1 && rank <= 3 ? PLACE[rank - 1] : Theme.FAINT;
     }
 
-    // A card's place label; clan bests are newest-first, not ranked, so they get a bullet.
+    // A card's place label; clan bests are newest-first, not ranked, so they get a dot.
     private static JLabel place(boolean ranked, int rank)
     {
-        return ranked ? Theme.bold(Integer.toString(rank), placeColor(rank)) : Theme.bold("•", Theme.FAINT);
+        return ranked ? Theme.bold(Integer.toString(rank), placeColor(rank)) : Theme.bold("·", Theme.FAINT);
     }
 
     // Dense ranking: equal values share a place and the next value takes the

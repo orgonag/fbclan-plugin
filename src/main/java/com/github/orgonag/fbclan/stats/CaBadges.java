@@ -1,5 +1,6 @@
 package com.github.orgonag.fbclan.stats;
 
+import com.github.orgonag.fbclan.core.Names;
 import com.github.orgonag.fbclan.core.Supabase;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -17,7 +18,6 @@ import net.runelite.api.MessageNode;
 import net.runelite.api.events.ChatMessage;
 import net.runelite.client.game.ChatIconManager;
 import net.runelite.client.util.ImageUtil;
-import net.runelite.client.util.Text;
 
 /**
  * Prepends a combat-achievement slayer helmet (Tztok = Elite, Vampyric
@@ -84,7 +84,7 @@ public class CaBadges
         for (JsonElement el : rows)
         {
             JsonObject row = el.getAsJsonObject();
-            String rsn = Text.standardize(Supabase.str(row, "rsn"));
+            String rsn = Names.player(Supabase.str(row, "rsn"));
             String tier = Supabase.str(row, "tier");
             if (!rsn.isEmpty() && !tier.isEmpty())
             {
@@ -95,8 +95,7 @@ public class CaBadges
         loaded = true;
     }
 
-    // Client thread. Chat names carry img tags and non-breaking spaces;
-    // Text.standardize strips both, matching how the stored RSNs are keyed.
+    // Client thread.
     public void onChatMessage(ChatMessage event)
     {
         if (!BADGED.contains(event.getType()) || event.getName() == null)
@@ -104,7 +103,7 @@ public class CaBadges
             return;
         }
         ensureIcons();
-        Integer icon = iconByTier.get(tierByRsn.get(Text.standardize(event.getName())));
+        Integer icon = iconByTier.get(tierByRsn.get(Names.player(event.getName())));
         if (icon == null)
         {
             return;

@@ -41,11 +41,7 @@ public final class DropOutbox
         }
         finally { Files.deleteIfExists(temporary); }
     }
-    public List<JsonObject> pending(Session session) throws IOException
-    {
-        return pending(session, true);
-    }
-    synchronized List<JsonObject> pending(Session session, boolean quarantine) throws IOException
+    public synchronized List<JsonObject> pending(Session session, boolean quarantine) throws IOException
     {
         List<JsonObject> out = new ArrayList<>();
         if (!Files.isDirectory(directory)) return out;
@@ -56,9 +52,8 @@ public final class DropOutbox
                 try
                 {
                     JsonObject record = new JsonParser().parse(Files.readString(file)).getAsJsonObject();
-                    // Match the server and profile. Keep the captured name for rename checks.
-                    boolean live = !record.has("endpoint") || Supabase.PROJECT_URL.equals(Supabase.str(record, "endpoint"));
-                    if (!live || !session.getProfile().equals(Supabase.str(record, "profile"))) continue;
+                    // Match the profile. Keep the captured name for rename checks.
+                    if (!session.getProfile().equals(Supabase.str(record, "profile"))) continue;
                     JsonObject row = record.getAsJsonObject("row");
                     // A damaged record must never cause another event's file to be removed.
                     if (!file.equals(eventFile(Supabase.str(row, "event_id")))) throw new IllegalArgumentException();

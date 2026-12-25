@@ -76,5 +76,6 @@ final class Stack implements LayoutManager
     private static void measureAt(Component c, int width)
     {
         c.setSize(width, c.getHeight() > 0 ? c.getHeight() : Short.MAX_VALUE);
+        c.doLayout(); // A row passes the width on to the text inside it.
     }
 }

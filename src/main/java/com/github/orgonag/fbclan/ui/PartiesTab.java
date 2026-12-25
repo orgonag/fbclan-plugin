@@ -12,21 +12,21 @@ import com.github.orgonag.fbclan.lfg.Party;
 import com.github.orgonag.fbclan.lfg.PartyApi;
 import com.github.orgonag.fbclan.lfg.PartyBoard;
 import java.awt.Color;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.function.Function;
 import java.util.function.Consumer;
 import javax.inject.Inject;
+import javax.inject.Named;
 import javax.inject.Singleton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
-import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import net.runelite.client.game.ItemManager;
@@ -65,7 +65,7 @@ public class PartiesTab extends Tab
 
     @Inject
     public PartiesTab(Clan clan, FinalBossConfig config, PartyBoard board, PartyApi api, Killcounts killcounts,
-                      ItemManager items, ScheduledExecutorService executor)
+                      ItemManager items, @Named("finalboss") ScheduledExecutorService executor)
     {
         super("Looking for Group", executor);
         this.clan = clan;
@@ -134,13 +134,12 @@ public class PartiesTab extends Tab
         String id = target == null ? null : target.getId();
         if (wizard != null && wizard.isOpen())
         {
-            if (Objects.equals(wizard.editingId(), id))
+            if (wizard.follow(target))
             {
                 wizard.focus();
                 return;
             }
-            // A window open for a different post (or for a new one) would
-            // save the wrong thing; start over for this one.
+            // A window open for something else would save the wrong thing; start over for this one.
             wizard.close();
         }
         Party initial = target == null ? api.lastSetup(session) : target;
@@ -183,13 +182,13 @@ public class PartiesTab extends Tab
         }
         try
         {
-            Party party = w.build(rsn, board.world());
-            if (party.getId() != null && !stillListed(party))
+            if (w.isEdit() && board.mine().stream().noneMatch(w::follow))
             {
                 w.showError("This post changed or closed. Check the board and reopen it before editing.");
                 return;
             }
-            board.run(s -> api.save(s, party), "Couldn't save your party. Refresh and try again.", message -> SwingUtilities.invokeLater(() -> {
+            Party party = w.build(rsn, board.world());
+            board.run(s -> api.save(s, party), "Couldn't save your party. Check the board and try again.", message -> SwingUtilities.invokeLater(() -> {
                 if (message == null) w.close();
                 else w.showError(message);
                 render();
@@ -216,7 +215,7 @@ public class PartiesTab extends Tab
         // Host stays available until both the ASAP slot and all scheduled slots are used.
         WhenPicker.Limits slots = limits(mine, null);
         boolean full = slots.asapTaken && slots.laterFull;
-        hostButton.setEnabled(!board.isBusy() && clan.canUpload() && config.enableLfg() && !full);
+        hostButton.setEnabled(!board.isBusy() && clan.isVerified() && config.enableLfg() && !full);
         hostButton.setToolTipText(full ? "Post limit reached (1 ASAP + " + Party.MAX_SCHEDULED + " scheduled)" : null);
         if (wizard != null && wizard.isOpen())
         {
@@ -227,6 +226,7 @@ public class PartiesTab extends Tab
         // for notifications, but the list and its kill-count lookups wait
         // until the tab is shown again.
         stale = !isShowing();
+        board.watch(!stale);
         if (stale) return;
 
         List<Party> others = new ArrayList<>();
@@ -251,13 +251,14 @@ public class PartiesTab extends Tab
             if (others.isEmpty())
             {
                 list.add(Theme.centered(!config.enableLfg() ? "LFG is switched off in the plugin settings."
-                    : board.parties().isEmpty() ? "No parties are being hosted right now." : "No parties match your filters."));
+                    : !board.loaded() ? "Not loaded yet." : board.parties().isEmpty() ? "No parties are being hosted right now."
+                    : board.parties().size() == mine.size() ? "No other parties right now." : "No parties match your filters."));
             }
             for (Party p : others)
             {
                 list.add(partyCard(p, true));
             }
-            if (showFormed)
+            if (showFormed && board.loaded())
             {
                 List<FormedParty> formed = new ArrayList<>();
                 for (FormedParty f : board.formed())
@@ -265,10 +266,13 @@ public class PartiesTab extends Tab
                     if (passes(f.getActivity())) formed.add(f);
                 }
                 list.add(Theme.caps("Formed parties (" + formed.size() + ")"));
-                if (formed.isEmpty()) list.add(Theme.centered("No parties have formed recently."));
+                if (formed.isEmpty())
+                {
+                    list.add(Theme.centered(board.formed().isEmpty() ? "No parties have formed recently." : "No formed parties match your filter."));
+                }
                 for (FormedParty f : formed)
                 {
-                    list.add(formedCard.view(f, clan.rsn()));
+                    list.add(formedCard.view(f, clan.rsn(), Instant.ofEpochMilli(clan.now())));
                 }
             }
         });
@@ -286,9 +290,9 @@ public class PartiesTab extends Tab
     {
         String rsn = clan.rsn();
         Card card = Theme.card(null);
-        boolean hostOnline = !interactive || board.online().contains(Names.normalize(p.getHostRsn()));
+        boolean hostOnline = !interactive || board.online().contains(Names.player(p.getHostRsn()));
         String asap = p.isScheduled() ? "" : " · ASAP";
-        JLabel host = Theme.text(p.getHostRsn() + asap + " · " + Theme.timeAgo(p.getCreatedAt()), hostOnline ? Theme.GREEN : OFFLINE);
+        JComponent host = Theme.wrap(p.getHostRsn() + asap + " · " + Theme.timeAgo(p.getCreatedAt()), hostOnline ? Theme.GREEN : OFFLINE);
         card.add(LfgUi.head(items, p.getActivity(), p.title(), host, p.memberCount() + "/" + p.getCapacity()));
         JLabel start = LfgUi.start(p);
         if (start != null) card.add(start);
@@ -308,7 +312,7 @@ public class PartiesTab extends Tab
         if (mine != null)
         {
             String state = mine.isAccepted() ? "Accepted" : mine.isPending() ? "Pending" : "Declined";
-            Btn leave = Theme.button(mine.isAccepted() ? "Leave party" : mine.isPending() ? "Withdraw" : "Dismiss", Btn.Kind.GHOST,
+            Btn leave = LfgUi.send(board, mine.isAccepted() ? "Leave party" : mine.isPending() ? "Withdraw" : "Dismiss", Btn.Kind.GHOST,
                 () -> run(s -> board.leave(s, p.getId()), "Couldn't withdraw — try again."));
             card.add(Theme.row(null, Theme.bold(state, mine.isAccepted() ? Theme.GREEN : Theme.SUB), leave));
         }
@@ -344,9 +348,9 @@ public class PartiesTab extends Tab
         if (pending.isEmpty() && accepted.isEmpty()) card.add(Theme.text("No applicants yet.", Theme.SUB));
         if (!p.isFull()) card.add(addMember.view(p));
         Btn edit = Theme.button("Edit", Btn.Kind.GHOST, () -> openWizard(p));
-        edit.setEnabled(!board.isBusy() && clan.canUpload() && config.enableLfg());
+        edit.setEnabled(!board.isBusy() && clan.isVerified() && config.enableLfg());
         card.add(LfgUi.pair(edit,
-            Theme.button("Cancel post", Btn.Kind.DANGER, () -> cancel(p))));
+            LfgUi.send(board, "Cancel post", Btn.Kind.DANGER, () -> cancel(p))));
         return card;
     }
 
@@ -363,10 +367,7 @@ public class PartiesTab extends Tab
     {
         Session session = clan.snapshot();
         if (!clan.current(session) || !post.isHostedBy(session.getRsn())) return;
-        String[] choices = {"Keep party", "Cancel party"};
-        if (JOptionPane.showOptionDialog(this, cancelPrompt(post), "Final Boss", JOptionPane.DEFAULT_OPTION,
-            JOptionPane.WARNING_MESSAGE, null, choices, choices[0]) != 1) return;
-        if (!clan.current(session)) return;
+        if (!LfgUi.confirm(this, cancelPrompt(post), "Keep party", "Cancel party") || !clan.current(session)) return;
         run(s -> s == session && stillListed(post) ? api.disband(s, post.getId())
             : "This party changed. Check the board before cancelling.", "Couldn't cancel — try again.");
     }
@@ -400,7 +401,7 @@ public class PartiesTab extends Tab
 
     private JPanel applicantRow(Party p, Applicant a, boolean pending)
     {
-        boolean online = board.online().contains(Names.normalize(a.getRsn()));
+        boolean online = board.online().contains(Names.player(a.getRsn()));
         List<String> detail = new ArrayList<>();
         if (a.getRole() != null) detail.add(a.getRole().getDisplayName());
         if (a.isLearner()) detail.add("learner");
@@ -411,11 +412,11 @@ public class PartiesTab extends Tab
         }
         JPanel who = Theme.stack(0);
         who.add(Theme.text(a.label(), online ? Theme.GREEN : OFFLINE));
-        if (!detail.isEmpty()) who.add(Theme.text(String.join(" · ", detail), Theme.SUB));
+        if (!detail.isEmpty()) who.add(Theme.wrap(String.join(" · ", detail), Theme.SUB));
         JPanel buttons = Theme.stack(2);
         if (pending)
         {
-            Btn accept = LfgUi.small(Theme.button("Accept", Btn.Kind.PRIMARY,
+            Btn accept = LfgUi.small(LfgUi.send(board, "Accept", Btn.Kind.PRIMARY,
                 () -> run(s -> api.setStatus(s, p.getId(), a.getRsn(), Party.Status.ACCEPTED), "Couldn't accept — try again.")));
             if (p.isFull())
             {
@@ -423,13 +424,15 @@ public class PartiesTab extends Tab
                 accept.setToolTipText("Party is full");
             }
             buttons.add(accept);
-            buttons.add(LfgUi.small(Theme.button("Decline", Btn.Kind.GHOST,
+            buttons.add(LfgUi.small(LfgUi.send(board, "Decline", Btn.Kind.GHOST,
                 () -> run(s -> api.setStatus(s, p.getId(), a.getRsn(), Party.Status.DECLINED), "Couldn't decline — try again."))));
         }
         else
         {
-            buttons.add(LfgUi.small(Theme.button("Kick", Btn.Kind.DANGER,
-                () -> run(s -> board.kick(s, p.getId(), a.getRsn()), "Couldn't kick — try again."))));
+            buttons.add(LfgUi.small(LfgUi.send(board, "Kick", Btn.Kind.DANGER, () -> {
+                if (LfgUi.confirm(this, "Kick " + a.label() + " from your " + p.title() + " party?", "Keep", "Kick"))
+                    run(s -> board.kick(s, p.getId(), a.getRsn()), "Couldn't kick — try again.");
+            })));
         }
         return Theme.row(null, who, buttons);
     }

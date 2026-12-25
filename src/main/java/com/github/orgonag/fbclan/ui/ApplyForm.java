@@ -13,6 +13,7 @@ import java.util.function.Consumer;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
+import javax.swing.JFormattedTextField;
 import javax.swing.JPanel;
 import javax.swing.JSpinner;
 import javax.swing.SpinnerNumberModel;
@@ -89,8 +90,8 @@ final class ApplyForm
                 applyingId = p.getId();
                 render.run();
             });
-            if (rsn == null) apply.setEnabled(false);
-            else if (blocked != null) LfgUi.disable(apply, blocked);
+            if (blocked != null) apply.setText(blocked);
+            apply.setEnabled(rsn != null && blocked == null);
             return apply;
         }
 
@@ -119,7 +120,7 @@ final class ApplyForm
         }
         // Host edits can change the boss or cross the ToA expert threshold on the same post.
         String key = p.getId() + ":" + p.getActivity() + ":" + p.isHard();
-        String now = key + ":" + open + ":" + p.getMinKc() + ":" + prefill + ":" + source;
+        String now = key + ":" + open + ":" + p.getMinKc() + ":" + prefill + ":" + source + ":" + board.isBusy();
         if (now.equals(shape)) return panel;
         boolean same = key.equals(inputKey);
         Object role = same && roleBox != null ? roleBox.getSelectedItem() : null;
@@ -169,8 +170,10 @@ final class ApplyForm
         if (p.getActivity().hasKillcount())
         {
             kcBox = new JSpinner(new SpinnerNumberModel(typed != null ? (int) typed : prefill == null ? 0 : prefill, 0, 100_000, 1));
+            // A board refresh takes the focus away. Tidying half-typed digits then would put the next one in front.
+            ((JSpinner.DefaultEditor) kcBox.getEditor()).getTextField().setFocusLostBehavior(JFormattedTextField.PERSIST);
             row.add(Theme.labeled(source == Party.KcSource.LOCAL ? "Your KC (auto)"
-                : source == Party.KcSource.HISCORES ? "Your KC (hiscores)" : "Your KC", kcBox));
+                : source == Party.KcSource.HISCORES ? "KC (hiscores)" : "Your KC", kcBox));
             if (p.getMinKc() > 0)
             {
                 boolean below = prefill != null && prefill < p.getMinKc();
@@ -180,7 +183,7 @@ final class ApplyForm
         JComboBox<Object> roles = roleBox;
         JCheckBox learners = learnerBox;
         JSpinner kcs = kcBox;
-        Btn confirm = Theme.button("Confirm", Btn.Kind.PRIMARY, () -> {
+        Btn confirm = LfgUi.send(board, "Confirm", Btn.Kind.PRIMARY, () -> {
             Role role = roles == null ? null : (Role) roles.getSelectedItem();
             boolean isLearner = learners != null && learners.isSelected();
             Integer kc = null;
@@ -211,7 +214,7 @@ final class ApplyForm
             }
             Integer kcF = kc;
             Party.KcSource kcSourceF = kcSource;
-            board.run(s -> api.apply(s, p.getId(), role, isLearner, kcF, kcSourceF), "Couldn't apply. Refresh and try again.",
+            board.run(s -> api.apply(s, p.getId(), role, isLearner, kcF, kcSourceF), "Couldn't apply. Check the board and try again.",
                 message -> SwingUtilities.invokeLater(() -> finish(message)));
         });
         row.add(LfgUi.pair(confirm, Theme.button("Cancel", Btn.Kind.GHOST, () -> finish(null))));

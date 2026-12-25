@@ -29,6 +29,7 @@ final class AddMemberForm
         final JTextField name = Theme.field("", 12);
         String shape;
         JPanel panel;
+        Btn add;
     }
 
     private final PartyBoard board;
@@ -64,13 +65,15 @@ final class AddMemberForm
         if (!shape.equals(row.shape))
         {
             row.shape = shape;
-            row.panel = build(p, row.name);
+            row.panel = build(p, row);
         }
+        row.add.setEnabled(!board.isBusy());
         return row.panel;
     }
 
-    private JPanel build(Party p, JTextField name)
+    private JPanel build(Party p, Row row)
     {
+        JTextField name = row.name;
         String partyId = p.getId();
         String host = p.getHostRsn();
         JPanel panel = Theme.stack(4);
@@ -108,7 +111,7 @@ final class AddMemberForm
                     }
                     return "This post is no longer listed.";
                 },
-                "Couldn't add member. Refresh and check the name and available role.", message -> SwingUtilities.invokeLater(() -> {
+                "Couldn't add member. Check the name and available role.", message -> SwingUtilities.invokeLater(() -> {
                     if (message == null) name.setText("");
                     onResult.accept(message);
                 }));
@@ -116,7 +119,8 @@ final class AddMemberForm
         // A rebuilt row reuses the field: drop the old row's Enter handler.
         for (ActionListener old : name.getActionListeners()) name.removeActionListener(old);
         name.addActionListener(e -> submit.run());
-        panel.add(Theme.button("Add member", Btn.Kind.GHOST, submit));
+        row.add = Theme.button("Add member", Btn.Kind.GHOST, submit);
+        panel.add(row.add);
         return panel;
     }
 }

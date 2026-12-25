@@ -16,6 +16,7 @@ import java.util.Set;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.regex.Pattern;
 import javax.inject.Inject;
+import javax.inject.Named;
 import javax.inject.Singleton;
 import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
@@ -53,6 +54,7 @@ public class LfgCommand
     }
 
     private static final Map<String, Alias> ALIASES = new HashMap<>();
+    private static final List<String> SHORT_NAMES = new ArrayList<>(); // For !lfg help.
 
     static
     {
@@ -90,6 +92,7 @@ public class LfgCommand
 
     private static void alias(Activity activity, boolean hard, int invocation, String... names)
     {
+        SHORT_NAMES.add(names[0]);
         for (String n : names)
         {
             ALIASES.put(n, new Alias(activity, hard, invocation));
@@ -109,7 +112,7 @@ public class LfgCommand
 
     @Inject
     public LfgCommand(Client client, ClientThread clientThread, FinalBossConfig config, Clan clan, PartyApi api,
-                      PartyBoard board, ScheduledExecutorService executor)
+                      PartyBoard board, @Named("finalboss") ScheduledExecutorService executor)
     {
         this.client = client;
         this.clientThread = clientThread;
@@ -123,7 +126,7 @@ public class LfgCommand
     // Client thread.
     public void onChatMessage(ChatMessage event)
     {
-        if (!config.enableLfg() || !clan.canUpload() || !LOCAL_AUTHOR.contains(event.getType()))
+        if (!config.enableLfg() || !clan.isVerified() || !LOCAL_AUTHOR.contains(event.getType()))
         {
             return;
         }
@@ -149,7 +152,7 @@ public class LfgCommand
             Session session = clan.snapshot();
             executor.submit(() -> {
                 if (!clan.current(session) || !config.enableLfg()) return;
-                // The board polls every 30 s; only fetch when it has nothing current.
+                // The board polls at least every minute while it has posts; only fetch when it has nothing current.
                 List<Party> parties = board.parties();
                 if (!board.running() || board.refreshError() != null || parties.isEmpty())
                 {
@@ -168,6 +171,7 @@ public class LfgCommand
         else if (keyword.equals("help") || keyword.equals("?"))
         {
             print(USAGE);
+            print("Activities: " + String.join(", ", SHORT_NAMES));
         }
         else
         {

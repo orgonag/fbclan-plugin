@@ -62,8 +62,9 @@ public class Dashboard
 
     private final Supabase db;
 
-    private volatile List<CaEntry> caBoard = Collections.emptyList();
-    private volatile GpWeek gpWeek = new GpWeek(0, 0, Collections.emptyList());
+    // Both null until their first good reply.
+    private volatile List<CaEntry> caBoard;
+    private volatile GpWeek gpWeek;
     private volatile Map<String, Feed> feeds = Collections.emptyMap();
 
     @Inject

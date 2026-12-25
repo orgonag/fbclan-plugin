@@ -14,8 +14,10 @@ import javax.swing.BorderFactory;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.ui.FontManager;
@@ -84,20 +86,29 @@ final class LfgUi
         }
     }
 
-    // A disabled button that says why ("Full", "No open roles").
-    static void disable(Btn b, String reason)
+    // True only for `go`. The question starts with our own words, so a name in it can't become HTML.
+    static boolean confirm(Component owner, String question, String keep, String go)
     {
-        b.setText(reason);
-        b.setEnabled(false);
+        String[] choices = {keep, go};
+        return JOptionPane.showOptionDialog(owner, question, "Final Boss", JOptionPane.DEFAULT_OPTION,
+            JOptionPane.WARNING_MESSAGE, null, choices, keep) == 1;
     }
 
     // Sprite tile, title, an optional second line, and the head count.
-    static JPanel head(ItemManager items, Activity activity, String title, JLabel second, String count)
+    static JPanel head(ItemManager items, Activity activity, String title, JComponent second, String count)
     {
         JPanel text = Theme.stack(1);
         text.add(Theme.bold(title, Theme.TEXT));
         if (second != null) text.add(second);
         return Theme.row(Theme.tile(items, activity.getIconItemId(), 1, tier(activity), 30), text, Theme.bold(count, Theme.GOLD));
+    }
+
+    // A button that sends something. One action at a time: the rows move when it lands, and a second click would hit someone else.
+    static Btn send(PartyBoard board, String text, Btn.Kind kind, Runnable action)
+    {
+        Btn b = Theme.button(text, kind, action);
+        b.setEnabled(!board.isBusy());
+        return b;
     }
 
     static Btn small(Btn b)

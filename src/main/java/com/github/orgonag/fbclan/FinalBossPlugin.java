@@ -7,7 +7,6 @@ import com.github.orgonag.fbclan.core.Names;
 import com.github.orgonag.fbclan.core.Session;
 import com.github.orgonag.fbclan.drops.DropLogger;
 import com.github.orgonag.fbclan.drops.DropRates;
-import com.github.orgonag.fbclan.drops.DropRules;
 import com.github.orgonag.fbclan.lfg.BoardInfoBox;
 import com.github.orgonag.fbclan.lfg.Killcounts;
 import com.github.orgonag.fbclan.lfg.LfgCommand;
@@ -19,10 +18,15 @@ import com.github.orgonag.fbclan.stats.MemberStats;
 import com.github.orgonag.fbclan.ui.Sidebar;
 import com.google.inject.Provides;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import javax.inject.Inject;
+import javax.inject.Named;
+import javax.inject.Singleton;
 import javax.swing.SwingUtilities;
 import net.runelite.api.Client;
 import net.runelite.api.Constants;
@@ -34,6 +38,7 @@ import net.runelite.api.events.ItemContainerChanged;
 import net.runelite.api.events.PlayerChanged;
 import net.runelite.api.events.StatChanged;
 import net.runelite.api.gameval.InventoryID;
+import net.runelite.api.gameval.VarbitID;
 import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.events.RuneScapeProfileChanged;
 import net.runelite.api.events.GameStateChanged;
@@ -41,6 +46,7 @@ import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.NpcLootReceived;
+import net.runelite.client.events.ServerNpcLoot;
 import net.runelite.client.game.ItemStack;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
@@ -49,6 +55,7 @@ import net.runelite.client.ui.ClientToolbar;
 import net.runelite.client.ui.NavigationButton;
 import net.runelite.client.ui.overlay.OverlayManager;
 import net.runelite.client.ui.overlay.infobox.InfoBoxManager;
+import net.runelite.client.util.ExecutorServiceExceptionLogger;
 import net.runelite.client.util.ImageUtil;
 import net.runelite.http.api.loottracker.LootRecordType;
 
@@ -58,7 +65,7 @@ import net.runelite.http.api.loottracker.LootRecordType;
  */
 @PluginDescriptor(
     name = "Final Boss",
-    description = "Final Boss clan announcements, drop log, LFG, PB leaderboards and optional progress history",
+    description = "For Final Boss clan members: announcements, drop log, LFG, PB leaderboards and optional progress history",
     tags = {"clan", "final boss", "drops", "lfg", "looking for group", "leaderboard", "personal best",
         "pb", "announcements", "progress"}
 )
@@ -69,7 +76,7 @@ public class FinalBossPlugin extends Plugin
     @Inject private ClientToolbar toolbar;
     @Inject private InfoBoxManager infoBoxes;
     @Inject private OverlayManager overlays;
-    @Inject private ScheduledExecutorService executor;
+    @Inject @Named("finalboss") private ScheduledExecutorService executor;
     @Inject private FinalBossConfig config;
     @Inject private Clan clan;
     @Inject private ClanContent content;
@@ -89,11 +96,34 @@ public class FinalBossPlugin extends Plugin
     private BoardInfoBox boardInfoBox;
     private KeywordOverlay keyword;
     private ScheduledFuture<?> dropRefresh;
+    private Future<?> upkeep;
+    // Loot the Loot Tracker just reported, which the game may list as well.
+    private Collection<ItemStack> chest = Collections.emptyList();
+    private int chestTick;
+    private int pickpocketTick;
 
     @Provides
     FinalBossConfig provideConfig(ConfigManager configManager)
     {
         return configManager.getConfig(FinalBossConfig.class);
+    }
+
+    // One thread of our own. RuneLite's is shared by every plugin, and a slow server would hold it for seconds.
+    // Never shut down: these objects are reused when the plugin is switched back on, and an idle thread ends itself.
+    @Provides
+    @Singleton
+    @Named("finalboss")
+    ScheduledExecutorService worker()
+    {
+        ScheduledThreadPoolExecutor worker = new ScheduledThreadPoolExecutor(1, task -> {
+            Thread thread = new Thread(task, "Final Boss");
+            thread.setDaemon(true);
+            return thread;
+        });
+        worker.setKeepAliveTime(1, TimeUnit.MINUTES);
+        worker.allowCoreThreadTimeOut(true);
+        worker.setRemoveOnCancelPolicy(true);
+        return new ExecutorServiceExceptionLogger(worker);
     }
 
     @Override
@@ -109,7 +139,7 @@ public class FinalBossPlugin extends Plugin
         badges.reset();
 
         // Warm the item rules before the first loot event. Member content waits for login.
-        executor.submit(content::loadMissing);
+        executor.submit(content::refresh);
 
         navButton = NavigationButton.builder()
             .tooltip("Final Boss")
@@ -151,20 +181,20 @@ public class FinalBossPlugin extends Plugin
         SwingUtilities.invokeLater(() -> {
             if (session == clan.snapshot()) sidebar.show(status);
         });
+        // The ~700 KB drop-rate table, once per client session. A refused name never needs it.
+        if (status != Clan.Status.VERIFYING && status != Clan.Status.NOT_MEMBER) executor.submit(dropRates::load);
         if (status != Clan.Status.MEMBER) return;
         parties.start();
         if (dropRefresh == null)
         {
             keyword = new KeywordOverlay(this, content, session);
             overlays.add(keyword);
-            dropRefresh = executor.scheduleAtFixedRate(() -> SwingUtilities.invokeLater(() -> {
+            dropRefresh = executor.scheduleWithFixedDelay(() -> SwingUtilities.invokeLater(() -> {
                 if (clan.current(session)) sidebar.refreshDropsIfVisible();
             }), 60, 60, TimeUnit.SECONDS);
         }
         loadBadges();
-        // Members only: the ~700 KB drop-rate table (once per client session).
-        executor.submit(dropRates::load);
-        executor.submit(content::loadMissing);
+        executor.submit(content::refresh);
         // World-type and varp reads belong on the client thread.
         clientThread.invokeLater(() -> {
             if (!clan.current(session)) return;
@@ -298,14 +328,16 @@ public class FinalBossPlugin extends Plugin
     {
         drops.onTick();
         if (config.uploadProgress()) progress.onTick();
-        // Retry waiting drop uploads about every 30 seconds.
-        if (client.getTickCount() % 50 == 0)
+        // Retry waiting drop uploads about every 30 seconds. One job at a time, or a new drop waits behind them while the server hangs.
+        if (client.getTickCount() % 50 == 0 && (upkeep == null || upkeep.isDone()))
         {
-            executor.submit(drops::flush);
             // The content cache controls request intervals. Skip background refresh after five idle minutes.
-            if (clan.isVerified() && Math.min(client.getMouseIdleTicks(), client.getKeyboardIdleTicks())
-                < TimeUnit.MINUTES.toMillis(5) / Constants.CLIENT_TICK_LENGTH)
-                executor.submit(content::refresh);
+            boolean active = clan.isVerified() && Math.min(client.getMouseIdleTicks(), client.getKeyboardIdleTicks())
+                < TimeUnit.MINUTES.toMillis(5) / Constants.CLIENT_TICK_LENGTH;
+            upkeep = executor.submit(() -> {
+                drops.flush();
+                if (active) content.refresh();
+            });
         }
         // PBs and combat achievements every 30 minutes.
         if (client.getTickCount() % 3000 == 0)
@@ -315,32 +347,42 @@ public class FinalBossPlugin extends Plugin
         }
     }
 
+    // The game's own list of what this player got from an NPC, wherever it landed.
+    @Subscribe
+    public void onServerNpcLoot(ServerNpcLoot event)
+    {
+        // A Brimstone Chest is on it as well, under the slayer master's name.
+        boolean seen = client.getTickCount() == chestTick && event.getItems().stream().anyMatch(chest::contains);
+        if (!seen) onLoot(event.getComposition().getName(), event.getItems());
+    }
+
+    // The game sends no list while its own "Loot Tracker - Track loot" setting is off.
     @Subscribe
     public void onNpcLootReceived(NpcLootReceived event)
     {
-        // Chest-loot bosses are taken from the Loot Tracker's event below, never twice.
-        String name = event.getNpc().getName();
-        if (name != null && !DropRules.CHEST_LOOT_NPCS.contains(name)) onLoot(name, event.getItems());
+        if (client.getVarbitValue(VarbitID.OPTION_LOOTTRACKER_DISABLED) == 1)
+            onLoot(event.getNpc().getName(), event.getItems());
     }
 
-    // Loot with no NPC kill behind it: raid chests, Barrows, and the few
-    // bosses whose reward-chest loot the Loot Tracker reports as an NPC
-    // record without an NPC-kill event (Gauntlet, Whisperer, Araxxor,
-    // Royal Titans). Requires the core Loot Tracker plugin (on by default).
+    // Loot with no NPC behind it, such as raid chests and Barrows. Requires
+    // the core Loot Tracker plugin (on by default).
     @Subscribe
     public void onLootReceived(LootReceived event)
     {
-        boolean chestNpc = event.getType() == LootRecordType.NPC && DropRules.CHEST_LOOT_NPCS.contains(event.getName());
-        if (event.getType() == LootRecordType.EVENT || chestNpc)
-        {
-            onLoot(event.getName(), event.getItems());
-        }
+        if (event.getType() == LootRecordType.PICKPOCKET) pickpocketTick = client.getTickCount();
+        if (event.getType() != LootRecordType.EVENT) return;
+        chest = event.getItems();
+        chestTick = client.getTickCount();
+        onLoot(event.getName(), event.getItems());
     }
 
-    private void onLoot(String source, Collection<ItemStack> items)
+    private void onLoot(String name, Collection<ItemStack> items)
     {
+        if (name == null) return;
+        String source = Names.untagged(name);
         drops.onLoot(source, items);
-        if (config.uploadProgress()) progress.onLoot(source, items);
+        // Pickpockets come by the thousand and would crowd out the rest of the history.
+        if (config.uploadProgress() && client.getTickCount() != pickpocketTick) progress.onLoot(source, items);
     }
 
     @Subscribe

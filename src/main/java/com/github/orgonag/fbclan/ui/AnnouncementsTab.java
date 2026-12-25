@@ -6,6 +6,7 @@ import com.github.orgonag.fbclan.core.Chat;
 import java.util.List;
 import java.util.concurrent.ScheduledExecutorService;
 import javax.inject.Inject;
+import javax.inject.Named;
 import javax.inject.Singleton;
 import javax.swing.JTextArea;
 import net.runelite.client.config.ConfigManager;
@@ -26,12 +27,11 @@ public class AnnouncementsTab extends Tab
     private Runnable unreadListener = () -> {};
 
     @Inject
-    public AnnouncementsTab(ClanContent content, ConfigManager configManager, ScheduledExecutorService executor)
+    public AnnouncementsTab(ClanContent content, ConfigManager configManager, @Named("finalboss") ScheduledExecutorService executor)
     {
         super("Announcements", executor);
         this.content = content;
         this.configManager = configManager;
-        render(List.of());
     }
 
     // EDT. True when the latest day's published notices have changed.

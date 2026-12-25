@@ -11,6 +11,7 @@ import java.security.Signature;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
 import java.security.spec.ECPoint;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
@@ -24,6 +25,7 @@ public final class ProofSigner
     private final transient SecureRandom random = new SecureRandom();
     private final transient PrivateKey privateKey;
     private final String publicKey;
+    private volatile long skewMs; // The server's clock minus this computer's.
 
     public ProofSigner() throws GeneralSecurityException
     {
@@ -33,6 +35,17 @@ public final class ProofSigner
         privateKey = pair.getPrivate();
         ECPoint point = ((ECPublicKey) pair.getPublic()).getW();
         publicKey = String.format(Locale.ROOT, "04%064x%064x", point.getAffineX(), point.getAffineY());
+    }
+
+    public long skewMs() { return skewMs; }
+
+    /** The server refuses proofs more than a minute out. True when this computer's clock explains that. */
+    public boolean adjust(Date server)
+    {
+        long skew = server == null ? skewMs : server.getTime() - System.currentTimeMillis();
+        if (Math.abs(skew - skewMs) < 30_000L) return false;
+        skewMs = skew;
+        return true;
     }
 
     public Proof enroll(String characterName) throws GeneralSecurityException
@@ -69,7 +82,7 @@ public final class ProofSigner
         byte[] nonce = new byte[16];
         random.nextBytes(nonce);
         String nonceHex = hex(nonce);
-        long atMs = System.currentTimeMillis();
+        long atMs = System.currentTimeMillis() + skewMs;
         String message = String.join("\n", "fbclan:v1", action, publicKey, Long.toString(atMs),
             nonceHex, tokenHash, digest(payload));
         // Web Crypto expects 32-byte r followed by 32-byte s, without ASN.1 framing.

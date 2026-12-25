@@ -17,6 +17,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import javax.inject.Inject;
+import javax.inject.Named;
 import javax.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.client.RuneLite;
@@ -42,7 +43,7 @@ public class ProgressQueue
     private long retryAt;
 
     @Inject
-    public ProgressQueue(Clan clan, FinalBossConfig config, ScheduledExecutorService executor)
+    public ProgressQueue(Clan clan, FinalBossConfig config, @Named("finalboss") ScheduledExecutorService executor)
     {
         this(clan, config, executor, RuneLite.RUNELITE_DIR.toPath().resolve("finalboss-progress"));
     }
@@ -132,7 +133,7 @@ public class ProgressQueue
     private void process(Session session, List<JsonObject> edits, boolean send) throws IOException
     {
         boolean login = checked != session;
-        long now = System.currentTimeMillis();
+        long now = clan.now();
         if (edits.isEmpty() && !login && (now < nextCheck || now < retryAt)) return;
 
         // Another client may have advanced this profile since the preceding checkpoint.

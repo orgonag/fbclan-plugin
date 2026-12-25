@@ -27,6 +27,13 @@ public final class Names
         return name == null ? "" : name.replace('\u00A0', ' ').trim().toLowerCase(Locale.ROOT);
     }
 
+    // For names that come from the roster or Wise Old Man, which store "a b" where the game shows "A-b" or "A_b".
+    public static String player(String name)
+    {
+        return untagged(name).replaceAll("[ _\u00A0-]+", " ").trim().toLowerCase(Locale.ROOT);
+    }
+
+    // The database compares the names on drops and parties this way too.
     public static boolean same(String a, String b)
     {
         return normalize(a).equals(normalize(b));

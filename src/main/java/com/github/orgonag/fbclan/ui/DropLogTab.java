@@ -10,7 +10,6 @@ import com.github.orgonag.fbclan.drops.PetCatalog;
 import com.github.orgonag.fbclan.stats.Dashboard;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import java.awt.Color;
 import java.awt.Component;
 import java.awt.Graphics2D;
 import java.awt.Graphics;
@@ -20,6 +19,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ScheduledExecutorService;
 import javax.inject.Inject;
+import javax.inject.Named;
 import javax.inject.Singleton;
 import javax.swing.Icon;
 import javax.swing.JLabel;
@@ -62,7 +62,7 @@ public class DropLogTab extends Tab
     private Session owner;
 
     @Inject
-    DropLogTab(DropLogger drops, DropViewer viewer, DropIcons icons, Clan clan, ScheduledExecutorService executor,
+    DropLogTab(DropLogger drops, DropViewer viewer, DropIcons icons, Clan clan, @Named("finalboss") ScheduledExecutorService executor,
                PluginManager plugins)
     {
         super("Drop Log", executor);
@@ -406,7 +406,7 @@ public class DropLogTab extends Tab
             g2.setColor(Theme.ACCENT_HI);
             g2.fillRoundRect(x, y + 2, 11, 8, 3, 3);
             g2.fillRect(x + 3, y, 5, 3);
-            g2.setColor(new Color(0x1A1A1A));
+            g2.setColor(Theme.SURFACE);
             g2.fillOval(x + 3, y + 3, 5, 5);
             g2.dispose();
         }
