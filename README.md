@@ -28,7 +28,7 @@ Once your clan membership is confirmed, Final Boss shares notable drops, persona
 1. In RuneLite open the **Plugin Hub** and search for **Final Boss**.
 2. Install it and log in on your clan character.
 3. Click the Final Boss icon in the RuneLite sidebar.
-4. The panel unlocks when your character matches the clan's **Wise Old Man** roster, which refreshes at least once a day. You don't need to link Discord or create a separate clan account.
+4. The panel unlocks when your character matches the clan's **Wise Old Man** roster, which refreshes about every six hours. You don't need to link Discord or create a separate clan account.
 
 If the clan server can't be reached, the panel keeps trying by itself and your new drops wait on your computer, without screenshots. If you just joined the group, press **Retry** after the next roster update.
 
@@ -83,7 +83,7 @@ Clue scrolls, long and curved bones, champion scrolls and keys are excluded from
 
 - **All** shows the latest 50 eligible clan drops. **Mine** loads the latest 50 matching your current character name. Use **Find** to search the loaded entries by player, item or source.
 - **Rare+** filters the clan list to pets, drops worth at least 10M GP and drops with odds of 1 in 100 or rarer. **Pets** shows pets only. The thresholds in your settings control what you submit. They don’t filter other players’ drops.
-- The count, GP and **Clan top** cover all eligible clan drops in the last 24 hours, even on busy days. Drops from special worlds may be listed without being counted. Hover over the totals for exact figures.
+- The count, GP and **Clan top** cover all eligible clan drops in the last 24 hours, even on busy days. Drops from special worlds are listed too, but don't count in **GP this week**. Hover over the totals for exact figures.
 - Click any drop for the date, UTC time and available screenshot. If staff remove a picture, the drop and its value stay in the log.
 - The panel reports pending and confirmed drops separately from screenshots. A local save failure means the plugin could not queue that drop. Keep your own evidence in that case.
 - The feed refreshes every minute while the Drops tab is open.
@@ -182,7 +182,7 @@ RuneLite settings, search **Final Boss**, then the cog icon.
 
 The plugin uses the clan's **Supabase** backend for membership and shared features, RuneLite's **hiscore client** for optional kill count lookups, and **Discord** for your drop messages, only when you supply a webhook.
 
-- The plugin contacts the clan server when RuneLite starts, so the server sees your IP address. At each login it sends your character name and a temporary public key, also for characters outside the clan. The server matches the name to a roster that is checked against Wise Old Man at least once a day. The private key stays in memory. The plugin needs no passwords, game account hashes or Discord login.
+- The plugin contacts the clan server when RuneLite starts, so the server sees your IP address. At each login it sends your character name and a temporary public key, also for characters outside the clan. The server matches the name to a roster that is checked against Wise Old Man about every six hours. The private key stays in memory. The plugin needs no passwords, game account hashes or Discord login.
 - A short-lived session renews while you play. The server stores a session token hash, a public key fingerprint, a WOM player ID and expiry information. Logging out clears the local session. If membership can't be checked, the plugin tries again after 30 seconds, then less often, up to every 15 minutes.
 - The plugin signs each drop, PB batch, combat achievement update, history batch and party action with that login’s key. An unconfirmed drop stays on this computer. If the server cannot verify a pre-rename drop, the plugin keeps its original name and waits for another verified login before retrying it.
 - Progress history is tied to the verified Wise Old Man player ID. Pending history and the last values used to skip unchanged uploads are stored locally per RuneLite character in `finalboss-progress`. Temporary failures retry in the background. History uploads pause if the clan reaches its storage limit. Local storage is also limited, so long outages or closing the client abruptly can leave gaps.
