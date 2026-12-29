@@ -29,8 +29,8 @@ import net.runelite.client.util.Text;
  * The "!lfg" chat command, for the local player's own messages only
  * (other players' commands are ignored; the typed message still posts
  * normally). "!lfg" or "!lfg parties" prints the open parties;
- * "!lfg tob 4" posts an ASAP party with default details, the same as the
- * panel's Post now. Applying and managing stay in the panel.
+ * "!lfg tob 4" posts an ASAP party with default details. Applying and
+ * managing stay in the panel.
  */
 @Singleton
 public class LfgCommand

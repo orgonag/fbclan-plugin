@@ -6,12 +6,18 @@ import com.github.orgonag.fbclan.lfg.LootRule;
 import com.github.orgonag.fbclan.lfg.Party;
 import com.github.orgonag.fbclan.lfg.Role;
 import java.awt.BorderLayout;
-import java.awt.Dimension;
-import java.awt.FlowLayout;
-import java.awt.Graphics2D;
-import java.awt.Graphics;
+import java.awt.Component;
+import java.awt.GraphicsConfiguration;
+import java.awt.Insets;
+import java.awt.Rectangle;
+import java.awt.Toolkit;
 import java.awt.Window;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
 import java.awt.event.ItemEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.event.MouseMotionListener;
 import java.text.ParseException;
 import java.time.Instant;
 import java.util.Arrays;
@@ -19,7 +25,6 @@ import java.util.Collections;
 import java.util.EnumMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -28,6 +33,7 @@ import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
+import javax.swing.JFormattedTextField;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
@@ -36,17 +42,19 @@ import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.SpinnerNumberModel;
-import net.runelite.client.ui.FontManager;
+import javax.swing.SwingUtilities;
+import javax.swing.text.DefaultFormatter;
 
 /**
- * Host (or edit) a party in three steps: activity, requirements,
- * details. Everything in step 2 depends on the activity, size and mode,
- * so steps are rebuilt on change; widget values survive the rebuild.
+ * Host (or edit) a party in one view. Which controls show depends on
+ * the activity, size and mode, so the view is brought up to date when
+ * one of those changes; the preview follows every field.
  */
 class HostWizard
 {
-    private static final String[] STEPS = {"Activity", "Requirements", "Details"};
     private static final List<String> RUN_TYPES = Arrays.asList("Normal", "Learner", "Teacher");
+    private static final int WIDTH = 360;
+    private static final int MIN_HEIGHT = 560;
     private final Killcounts killcounts;
     private Party editing; // The post being edited, as last seen. Null for a new one.
     private final WhenPicker when;
@@ -59,27 +67,44 @@ class HostWizard
     private final JSpinner invocationSpinner = spinner(150, 0, Party.MAX_INVOCATION, 5);
     private final JSpinner sizeSpinner = spinner(5, Party.MIN_CAPACITY, Party.MAX_CAPACITY, 1);
     private final Choice<LootRule> loot = new Choice<>(Arrays.asList(LootRule.values()),
-        LootRule::getDisplayName, LootRule.SPLIT, r -> {});
+        LootRule::getDisplayName, LootRule.SPLIT, r -> {
+            this.lootSet = true;
+            changed();
+        });
     private final JSpinner minKcSpinner = spinner(0, 0, 100_000, 10);
-    private final Choice<String> runType = new Choice<>(RUN_TYPES, s -> s, "Normal", s -> {});
+    private final Choice<String> runType = new Choice<>(RUN_TYPES, s -> s, "Normal", s -> {
+        this.runSet = true;
+        changed();
+    });
     private final JComboBox<Object> hostRoleBox = new JComboBox<>();
     private final Map<Role, JSpinner> coxCounts = new EnumMap<>(Role.class);
     private final JTextField descField = Theme.field("", Party.MAX_DESCRIPTION);
     private final JLabel descCount = Theme.right(Theme.text("", Theme.FAINT));
     private final JLabel worldLabel = Theme.text("", Theme.SOFT);
 
-    private final JLabel heading = Theme.heading("");
-    private final JPanel stepBody = Theme.stack(10);
+    private final JTextArea lockedNote = Theme.wrap("Members are accepted, so the activity, size and roles are locked.", Theme.SUB);
+    private final JPanel invocationRow = Theme.labeled("Invocation", invocationSpinner);
+    private final JPanel minKcRow = Theme.labeled("Min KC (0=any)", minKcSpinner);
+    private final JLabel ownKc = Theme.text("", Theme.SUB);
+    private final JLabel runTypeLabel = Theme.text("Run type", Theme.SUB);
+    private final JPanel roleRow = Theme.labeled("Your role", hostRoleBox);
+    private final JPanel seats = Theme.stack(10);
+    private final JPanel previewHolder = Theme.stack(0);
+    private final JScrollPane scroll;
     private final JTextArea error = Theme.wrap("", Theme.RED);
-    private final Btn back = Theme.button("Back", Btn.Kind.GHOST, this::back);
-    private final Btn details = Theme.button("Next (details)", Btn.Kind.GHOST, this::next);
-    private final Btn quick = Theme.button("Post now", Btn.Kind.PRIMARY, this::submit);
-    private final Btn next = Theme.button("Next", Btn.Kind.PRIMARY, this::next);
-    private int step;
+    private final Btn post = Theme.button("Post party", Btn.Kind.PRIMARY, this::submit);
     private int world;
     private boolean busy;
-    private boolean rebuilding;
+    private boolean syncing;
+    // The host set the party size in this window; a size that came with the activity or a saved setup isn't theirs.
+    private boolean sizeChosen;
+    // The form opened on the last successful setup and the activity hasn't changed yet.
     private boolean restored;
+    // The host set these in this window. A value that came with a saved setup or the post isn't theirs,
+    // and neither is one an activity has since cleared.
+    private boolean lootSet;
+    private boolean kcSet;
+    private boolean runSet;
 
     // A saved setup has no post ID. Only an edit inherits its schedule.
     HostWizard(Window owner, Killcounts killcounts, Party initial, WhenPicker.Limits limits, Function<Party, JComponent> preview, Consumer<HostWizard> onSubmit)
@@ -88,53 +113,69 @@ class HostWizard
         this.editing = initial == null || initial.getId() == null ? null : initial;
         this.preview = preview;
         this.onSubmit = onSubmit;
-        this.when = new WhenPicker(editing, limits);
+        this.when = new WhenPicker(editing, limits, this::changed);
 
-        descField.setToolTipText("Optional description (max " + Party.MAX_DESCRIPTION + " chars)");
-        Theme.onEdit(descField, this::described);
+        descField.setToolTipText("Optional note (max " + Party.MAX_DESCRIPTION + " chars)");
         if (initial == null) sizeSpinner.setValue(activity().defaultPartySize());
         else populate(initial);
         restored = initial != null && editing == null;
         activityBox.addItemListener(e -> {
-            if (e.getStateChange() != ItemEvent.SELECTED) return;
-            if (editing == null) sizeSpinner.setValue(activity().defaultPartySize());
-            if (restored)
-            {
-                // Don't apply another boss's requirements to a quick post.
-                restored = false;
-                hardModeBox.setSelected(false);
-                invocationSpinner.setValue(150);
-                loot.set(LootRule.SPLIT);
-                minKcSpinner.setValue(0);
-                runType.set("Normal");
-                hostRoleBox.removeAllItems();
-                coxCounts.clear();
-            }
-            rebuild();
+            if (e.getStateChange() == ItemEvent.SELECTED && !syncing) switched();
         });
+        hardModeBox.addActionListener(e -> sync());
+        invocationSpinner.addChangeListener(e -> sync());
+        sizeSpinner.addChangeListener(e -> {
+            sizeChosen |= !syncing;
+            sync();
+        });
+        minKcSpinner.addChangeListener(e -> {
+            kcSet |= !syncing;
+            changed();
+        });
+        hostRoleBox.addActionListener(e -> changed());
+        // Unlike a document listener, this hears of an edit after the note box itself. Laid out before the box
+        // knows its new text, the form can freeze.
+        descField.getDocument().addUndoableEditListener(e -> changed());
 
         JPanel top = Theme.stack(8);
         top.setBorder(BorderFactory.createEmptyBorder(12, 14, 6, 14));
-        top.add(heading);
-        top.add(new Progress());
-        stepBody.setBorder(BorderFactory.createEmptyBorder(4, 14, 8, 14));
-        // Tracks the window width, so a long description can't widen the step.
+        top.add(Theme.heading(editing != null ? "Edit your party" : "Host a party"));
+        JPanel body = Theme.stack(10);
+        body.setBorder(BorderFactory.createEmptyBorder(4, 14, 8, 14));
+        body.add(lockedNote);
+        body.add(Theme.text("Activity", Theme.SUB));
+        body.add(activityBox);
+        body.add(hardModeBox);
+        body.add(invocationRow);
+        body.add(Theme.labeled("Party size", sizeSpinner));
+        body.add(when);
+        body.add(Theme.text("Loot", Theme.SUB));
+        body.add(loot);
+        body.add(minKcRow);
+        body.add(ownKc);
+        body.add(runTypeLabel);
+        body.add(runType);
+        body.add(roleRow);
+        body.add(seats);
+        body.add(Theme.text("Note (optional)", Theme.SUB));
+        body.add(descField);
+        body.add(descCount);
+        body.add(Theme.labeled("World", worldLabel));
+        body.add(Theme.text("Preview", Theme.SUB));
+        body.add(previewHolder);
+        // Tracks the window width, so a long note can't widen the form.
         Theme.Viewport bodyHolder = new Theme.Viewport();
         bodyHolder.setBorder(null);
-        bodyHolder.add(stepBody, BorderLayout.NORTH);
-        JScrollPane scroll = new JScrollPane(bodyHolder);
+        bodyHolder.add(body, BorderLayout.NORTH);
+        scroll = new JScrollPane(bodyHolder);
         scroll.setBorder(null);
         Theme.slim(scroll);
         JPanel footer = Theme.stack(6);
         footer.setBorder(BorderFactory.createEmptyBorder(8, 14, 12, 14));
         error.setVisible(false);
         footer.add(error);
-        JPanel forward = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        forward.setOpaque(false);
-        forward.add(details);
-        forward.add(quick);
-        forward.add(next);
-        footer.add(Theme.row(back, null, forward));
+        if (editing != null) post.setText("Save changes");
+        footer.add(Theme.row(null, null, LfgUi.pair(Theme.button("Cancel", Btn.Kind.GHOST, this::close), post)));
 
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(Theme.BG);
@@ -146,9 +187,14 @@ class HostWizard
         dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
         dialog.getRootPane().registerKeyboardAction(e -> close(), KeyStroke.getKeyStroke("ESCAPE"), JComponent.WHEN_IN_FOCUSED_WINDOW);
         dialog.setContentPane(root);
-        dialog.setSize(new Dimension(360, 500));
+        sync();
+        // As tall as the form where the screen has the room, and inside the screen. The rest scrolls.
+        dialog.pack();
+        Rectangle screen = screen();
+        dialog.setSize(WIDTH, Math.max(MIN_HEIGHT, screen.height));
+        dialog.setSize(WIDTH, Math.max(MIN_HEIGHT, Math.min(formHeight(), screen.height)));
         dialog.setLocationRelativeTo(owner);
-        show(0);
+        dialog.setLocation(dialog.getX(), Math.max(screen.y, Math.min(dialog.getY(), screen.y + screen.height - dialog.getHeight())));
         dialog.setVisible(true);
     }
 
@@ -169,7 +215,21 @@ class HostWizard
     {
         if (editing == null || post == null) return editing == post;
         if (!post.getId().equals(editing.getId()) || !post.toJson().equals(editing.toJson())) return false;
+        boolean was = locked();
+        boolean moved = activity() != post.getActivity();
         editing = post;
+        if (locked() == was) return true;
+        if (!was)
+        {
+            // Accepted while this window was open: put the locked choices back as the post has them.
+            syncing = true;
+            compose(post);
+            // An activity the host tried on may have cleared these. They go back with it, unless the host set them.
+            if (moved && !kcSet) minKcSpinner.setValue(post.getMinKc());
+            if (moved && !runSet) runType.set(runType(post));
+            syncing = false;
+        }
+        sync();
         return true;
     }
 
@@ -194,15 +254,16 @@ class HostWizard
     void setBusy(boolean busy)
     {
         this.busy = busy;
-        next.setEnabled(!busy);
-        quick.setEnabled(!busy);
+        post.setEnabled(!busy);
     }
 
     void setWorld(int world)
     {
+        boolean hopped = world != this.world;
         this.world = world;
         worldLabel.setText(world > 0 ? "W" + world + " (your current world)" : "Unknown — log in to a world");
         when.summarize();
+        if (hopped) changed();
     }
 
     // Save against the version last seen here, even if the board has refreshed.
@@ -222,8 +283,6 @@ class HostWizard
         Activity activity = activity();
         boolean hard = activity.hasHardMode() && hardModeBox.isSelected();
         int capacity = (Integer) sizeSpinner.getValue();
-        // A quick post skips step 2, so pick a valid default role here.
-        if (activity.hasRoles()) syncRoles(activity, capacity, hard);
         Map<Role, Integer> counts = new EnumMap<>(Role.class);
         coxCounts.forEach((r, s) -> counts.put(r, (Integer) s.getValue()));
         Party party = Party.builder()
@@ -253,187 +312,165 @@ class HostWizard
         return party;
     }
 
-    // ------------------------------------------------------------ steps
+    // ------------------------------------------------------------ view
 
-    private void back()
-    {
-        show(step - 1);
-    }
-
-    // Post (or save) with whatever is set; untouched steps keep their defaults.
     private void submit()
     {
         onSubmit.accept(this);
     }
 
-    private void next()
+    // The server refuses a new activity, mode, size or role once a member is accepted.
+    private boolean locked()
     {
-        if (step == STEPS.length - 1)
-        {
-            submit();
-            return;
-        }
-        if (step == 1)
-        {
-            // Validate before the preview needs a whole party.
-            try
-            {
-                build("You", 0);
-            }
-            catch (IllegalArgumentException e)
-            {
-                showError(e.getMessage());
-                return;
-            }
-        }
-        show(step + 1);
+        return editing != null && !editing.accepted().isEmpty();
     }
 
-    private void show(int index)
+    // A new activity keeps the start time and note, the loot rule unless it came from
+    // the last setup, and a size the host chose where it fits. The mode and roles start
+    // over. sync() clears what the activity has no use for. The Discord form does the same.
+    private void switched()
     {
-        step = index;
-        showError(null);
-        heading.setText(new String[]{"Pick an activity", "Set requirements", "Final details"}[step]);
-        back.setVisible(step > 0);
-        details.setVisible(step == 0);
-        quick.setVisible(step == 0);
-        quick.setText(editing != null ? "Save now" : "Post now");
-        next.setVisible(step > 0);
-        next.setText(step < STEPS.length - 1 ? "Next" : editing != null ? "Save changes" : "Post party");
-        rebuild();
-        dialog.repaint();
+        Activity activity = activity();
+        int size = (Integer) sizeSpinner.getValue();
+        syncing = true;
+        if (restored)
+        {
+            // Don't apply another boss's requirements here. What the host set in this window is theirs.
+            restored = false;
+            if (!lootSet) loot.set(LootRule.SPLIT);
+            if (!kcSet) minKcSpinner.setValue(0);
+            if (!runSet) runType.set("Normal");
+        }
+        hardModeBox.setSelected(false);
+        invocationSpinner.setValue(150);
+        hostRoleBox.removeAllItems();
+        coxCounts.clear();
+        sizeChosen &= size >= activity.minSize() && size <= activity.getMaxPartySize();
+        if (!sizeChosen) sizeSpinner.setValue(activity.defaultPartySize());
+        syncing = false;
+        sync();
     }
 
-    // Listeners on the widgets adjusted here call back in; the guard stops
-    // the nested call from re-adding rows mid-rebuild.
-    private void rebuild()
+    // Shows the controls the activity uses. Listeners on the widgets adjusted
+    // here call back in; the guard stops the nested call.
+    private void sync()
     {
-        if (rebuilding) return;
-        rebuilding = true;
+        if (syncing) return;
+        syncing = true;
         try
         {
-            // Changing the activity rebuilds step 1 around its own combo; keep keyboard focus on it.
-            boolean comboFocused = activityBox.isFocusOwner();
-            stepBody.removeAll();
             Activity activity = activity();
             int size = clampSize(activity);
-            if (step == 0) activityStep(activity);
-            else if (step == 1) requirementsStep(activity, size);
-            else detailsStep();
-            stepBody.revalidate();
-            stepBody.repaint();
-            if (comboFocused) activityBox.requestFocusInWindow();
+            boolean free = !locked();
+            lockedNote.setVisible(!free);
+            for (JComponent c : new JComponent[]{activityBox, hardModeBox, invocationSpinner, sizeSpinner, hostRoleBox}) c.setEnabled(free);
+
+            hardModeBox.setVisible(activity.hasHardMode());
+            hardModeBox.setText(activity == Activity.TOB ? "Hard mode (HMT)" : "Challenge mode (CM)");
+            if (!activity.hasHardMode()) hardModeBox.setSelected(false);
+            boolean hard = hardModeBox.isSelected();
+            invocationRow.setVisible(activity.usesInvocation());
+            minKcRow.setVisible(activity.hasKillcount());
+            if (!activity.hasKillcount())
+            {
+                kcSet &= (Integer) minKcSpinner.getValue() == 0;
+                put(minKcSpinner, 0);
+            }
+            Integer mine = !activity.hasKillcount() ? null
+                : killcounts.local(activity, hard || (activity.usesInvocation() && (Integer) invocationSpinner.getValue() >= 300));
+            ownKc.setVisible(mine != null);
+            ownKc.setText("Your KC: " + mine);
+            runTypeLabel.setVisible(activity.isRaid());
+            runType.setVisible(activity.isRaid());
+            if (!activity.isRaid())
+            {
+                runSet &= "Normal".equals(runType.value());
+                runType.set("Normal");
+            }
+
+            roleRow.setVisible(activity.hasRoles());
+            seats.removeAll();
+            if (!activity.hasRoles()) hostRoleBox.removeAllItems();
+            else syncRoles(activity, size, hard);
+            if (activity == Activity.TOB)
+            {
+                seats.add(Theme.wrap("Team: " + Role.summarize(Role.tobComposition(size, hard)), Theme.SUB));
+            }
+            else if (activity == Activity.COX)
+            {
+                seats.add(Theme.text("Roles wanted (rest = Fill):", Theme.SUB));
+                Map<Role, Integer> keep = new EnumMap<>(Role.class);
+                coxCounts.forEach((r, s) -> keep.put(r, (Integer) s.getValue()));
+                coxCounts.clear();
+                int max = (Integer) ((SpinnerNumberModel) sizeSpinner.getModel()).getMaximum();
+                for (Role r : Role.playable(activity, hard))
+                {
+                    if (r.isFill()) continue;
+                    JSpinner s = spinner(keep.getOrDefault(r, 0), 0, max, 1);
+                    s.setEnabled(free);
+                    s.addChangeListener(e -> changed());
+                    coxCounts.put(r, s);
+                    seats.add(Theme.labeled("  " + r.getDisplayName(), s));
+                }
+            }
+            else if (activity == Activity.BA)
+            {
+                seats.add(Theme.text("One of each role; a 5th may double up.", Theme.SUB));
+            }
+            seats.setVisible(seats.getComponentCount() > 0);
         }
         finally
         {
-            rebuilding = false;
+            syncing = false;
         }
+        changed();
     }
 
-    private void activityStep(Activity activity)
+    // A taller form gets a taller window, downward as far as the screen allows.
+    // The window never moves or shrinks by itself, and one the host made shorter
+    // stays that way until the form gets taller.
+    private void grow()
     {
-        stepBody.add(Theme.text("What are you running?", Theme.SUB));
-        stepBody.add(activityBox);
-        if (activity.hasHardMode())
-        {
-            hardModeBox.setText(activity == Activity.TOB ? "Hard mode (HMT)" : "Challenge mode (CM)");
-            stepBody.add(hardModeBox);
-        }
-        else
-        {
-            hardModeBox.setSelected(false);
-        }
-        if (activity.usesInvocation()) stepBody.add(Theme.labeled("Invocation", invocationSpinner));
-        stepBody.add(Theme.labeled("Party size", sizeSpinner));
-        if (restored)
-        {
-            int kc = (Integer) minKcSpinner.getValue();
-            stepBody.add(Theme.text("Last setup · " + loot.value() + (kc > 0 ? " · " + kc + "+ KC" : "")
-                + (activity.isRaid() ? " · " + runType.value() : ""), Theme.SUB));
-        }
-        stepBody.add(when);
-        when.summarize();
+        if (!dialog.isVisible()) return;
+        Component form = scroll.getViewport().getView();
+        int was = form.getHeight(); // As laid out before this change.
+        int height = formHeight();
+        if (form.getPreferredSize().height <= was) return;
+        Rectangle screen = screen();
+        height = Math.min(height, screen.y + screen.height - dialog.getY());
+        if (height <= dialog.getHeight()) return;
+        dialog.setSize(dialog.getWidth(), height);
+        dialog.validate(); // Before it is drawn, or a scroll bar shows for a moment.
     }
 
-    private void requirementsStep(Activity activity, int size)
+    // The window height that shows the whole form at the window's width.
+    private int formHeight()
     {
-        stepBody.add(Theme.text("Loot", Theme.SUB));
-        stepBody.add(loot);
-        if (activity.hasKillcount())
-        {
-            stepBody.add(Theme.labeled("Min KC (0=any)", minKcSpinner));
-            Integer mine = killcounts.local(activity, (activity.hasHardMode() && hardModeBox.isSelected())
-                || (activity.usesInvocation() && (Integer) invocationSpinner.getValue() >= 300));
-            if (mine != null) stepBody.add(Theme.text("Your KC: " + mine, Theme.SUB));
-        }
-        else
-        {
-            minKcSpinner.setValue(0);
-        }
-        if (activity.isRaid())
-        {
-            stepBody.add(Theme.text("Run type", Theme.SUB));
-            stepBody.add(runType);
-        }
-        else
-        {
-            runType.set("Normal");
-        }
-        if (!activity.hasRoles())
-        {
-            hostRoleBox.removeAllItems();
-            return;
-        }
-        boolean hard = hardModeBox.isSelected();
-        syncRoles(activity, size, hard);
-        stepBody.add(Theme.labeled("Your role", hostRoleBox));
-        if (activity == Activity.TOB)
-        {
-            stepBody.add(Theme.wrap("Team: " + Role.summarize(Role.tobComposition(size, hard)), Theme.SUB));
-        }
-        else if (activity == Activity.COX)
-        {
-            stepBody.add(Theme.text("Roles wanted (rest = Fill):", Theme.SUB));
-            Map<Role, Integer> keep = new EnumMap<>(Role.class);
-            coxCounts.forEach((r, s) -> keep.put(r, (Integer) s.getValue()));
-            coxCounts.clear();
-            int max = (Integer) ((SpinnerNumberModel) sizeSpinner.getModel()).getMaximum();
-            for (Role r : Role.playable(activity, hard))
-            {
-                if (r.isFill()) continue;
-                JSpinner s = spinner(keep.getOrDefault(r, 0), 0, max, 1);
-                coxCounts.put(r, s);
-                stepBody.add(Theme.labeled("  " + r.getDisplayName(), s));
-            }
-        }
-        else
-        {
-            stepBody.add(Theme.text("One of each role; a 5th may double up.", Theme.SUB));
-        }
+        dialog.validate();
+        return dialog.getHeight() + scroll.getViewport().getView().getPreferredSize().height - scroll.getViewport().getHeight();
     }
 
-    private void detailsStep()
+    // The part of the window's screen that a taskbar, dock or menu bar leaves free.
+    private Rectangle screen()
     {
-        stepBody.add(Theme.text("Description (optional)", Theme.SUB));
-        stepBody.add(descField);
-        stepBody.add(descCount);
-        stepBody.add(Theme.labeled("World", worldLabel));
-        stepBody.add(Theme.text("Preview", Theme.SUB));
-        stepBody.add(previewCard());
-        described();
+        GraphicsConfiguration on = dialog.getGraphicsConfiguration();
+        Rectangle all = on.getBounds();
+        Insets edges = Toolkit.getDefaultToolkit().getScreenInsets(on);
+        return new Rectangle(all.x + edges.left, all.y + edges.top, all.width - edges.left - edges.right, all.height - edges.top - edges.bottom);
     }
 
-    // Live counter, and the preview follows the text.
-    private void described()
+    // The note's counter and the preview follow every field.
+    private void changed()
     {
+        if (syncing) return;
         descCount.setText(descField.getText().length() + " / " + Party.MAX_DESCRIPTION);
-        if (step == 2 && stepBody.getComponentCount() > 0)
-        {
-            stepBody.remove(stepBody.getComponentCount() - 1);
-            stepBody.add(previewCard());
-            stepBody.revalidate();
-            stepBody.repaint();
-        }
+        // Drawing the card can confirm a number an input method still holds, which comes back here. Only then clear the old card.
+        JComponent card = previewCard();
+        previewHolder.removeAll();
+        previewHolder.add(card);
+        previewHolder.revalidate();
+        previewHolder.repaint();
+        grow();
     }
 
     private JComponent previewCard()
@@ -444,23 +481,31 @@ class HostWizard
         }
         catch (IllegalArgumentException e)
         {
-            return Theme.text(e.getMessage(), Theme.RED);
+            return Theme.wrap(e.getMessage(), Theme.RED);
         }
     }
 
     // Fill from an existing post or the last successful setup.
     private void populate(Party p)
     {
-        activityBox.setSelectedItem(p.getActivity());
-        hardModeBox.setSelected(p.isHardMode());
-        invocationSpinner.setValue(p.getInvocation());
-        clampSize(p.getActivity());
-        SpinnerNumberModel m = (SpinnerNumberModel) sizeSpinner.getModel();
-        sizeSpinner.setValue(Math.max((Integer) m.getMinimum(), Math.min((Integer) m.getMaximum(), p.getCapacity())));
+        compose(p);
         loot.set(p.getLootRule());
         minKcSpinner.setValue(p.getMinKc());
-        runType.set(p.isLearner() ? "Learner" : p.isTeacher() ? "Teacher" : "Normal");
+        runType.set(runType(p));
         descField.setText(p.getDescription() == null ? "" : p.getDescription());
+    }
+
+    // The choices the server locks once a member is accepted.
+    private void compose(Party p)
+    {
+        activityBox.setSelectedItem(p.getActivity());
+        hardModeBox.setSelected(p.isHardMode());
+        put(invocationSpinner, p.getInvocation());
+        clampSize(p.getActivity());
+        SpinnerNumberModel m = (SpinnerNumberModel) sizeSpinner.getModel();
+        put(sizeSpinner, Math.max((Integer) m.getMinimum(), Math.min((Integer) m.getMaximum(), p.getCapacity())));
+        hostRoleBox.removeAllItems();
+        coxCounts.clear();
         if (p.getHostRole() != null)
         {
             hostRoleBox.addItem(p.getHostRole());
@@ -493,6 +538,11 @@ class HostWizard
         hostRoleBox.setSelectedItem(roles.contains(previous) ? previous : any);
     }
 
+    private static String runType(Party p)
+    {
+        return p.isLearner() ? "Learner" : p.isTeacher() ? "Teacher" : "Normal";
+    }
+
     private Activity activity()
     {
         return (Activity) activityBox.getSelectedItem();
@@ -511,34 +561,49 @@ class HostWizard
         return size;
     }
 
-    private static JSpinner spinner(int value, int min, int max, int step)
+    // Also drops a half-typed number, which setValue leaves in the box when the value stays the same.
+    private static void put(JSpinner s, int value)
     {
-        return new JSpinner(new SpinnerNumberModel(Math.max(min, Math.min(max, value)), min, max, step));
+        s.setValue(value);
+        ((JSpinner.DefaultEditor) s.getEditor()).getTextField().setValue(value);
     }
 
-    // Three segments, filled up to the current step, with their names.
-    private final class Progress extends JComponent
+    private static JSpinner spinner(int value, int min, int max, int step)
     {
-        Progress()
+        JSpinner s = new JSpinner(new SpinnerNumberModel(Math.max(min, Math.min(max, value)), min, max, step));
+        JSpinner.DefaultEditor editor = (JSpinner.DefaultEditor) s.getEditor();
+        JFormattedTextField box = editor.getTextField();
+        // Counts a number as it is typed. Left to the next click, it would redraw the form under that click and lose it.
+        ((DefaultFormatter) box.getFormatter()).setCommitsOnValidEdit(true);
+        // Swing writes a counted number back into its box. On the way from 300 to 400, that would make 0 of 00.
+        editor.dismiss(s);
+        s.addChangeListener(e -> {
+            if (s.getValue().equals(box.getValue())) return;
+            editor.stateChanged(e);
+            box.selectAll();
+        });
+        // Swing puts the cursor in front of the number, where typing 5 makes 53 of a 3. Selected, the 5 replaces it.
+        Runnable select = () -> {
+            if (box.isEditValid()) box.selectAll();
+        };
+        box.addFocusListener(new FocusAdapter()
         {
-            setPreferredSize(new Dimension(10, 20));
-        }
-
-        @Override
-        protected void paintComponent(Graphics g)
-        {
-            Graphics2D g2 = Theme.smooth(g);
-            int seg = (getWidth() - 8) / 3;
-            g2.setFont(FontManager.getRunescapeSmallFont());
-            for (int i = 0; i < STEPS.length; i++)
+            @Override
+            public void focusGained(FocusEvent e)
             {
-                int x = i * (seg + 4);
-                g2.setColor(i <= step ? Theme.ACCENT : Theme.LINE);
-                g2.fillRoundRect(x, 0, seg, 4, 4, 4);
-                g2.setColor(i == step ? Theme.ACCENT_HI : i < step ? Theme.SOFT : Theme.FAINT);
-                g2.drawString(STEPS[i].toUpperCase(Locale.ROOT), x, 17);
+                SwingUtilities.invokeLater(select);
             }
-            g2.dispose();
-        }
+        });
+        box.addMouseListener(new MouseAdapter()
+        {
+            @Override
+            public void mousePressed(MouseEvent e)
+            {
+                if (SwingUtilities.isLeftMouseButton(e)) select.run();
+            }
+        });
+        // To Swing, a click by a hand that moves a pixel is a drag, which would select less.
+        box.removeMouseMotionListener((MouseMotionListener) box.getCaret());
+        return s;
     }
 }

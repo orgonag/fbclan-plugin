@@ -221,6 +221,8 @@ public class PartiesTab extends Tab
         {
             wizard.setBusy(board.isBusy());
             wizard.setWorld(board.world());
+            // A member accepted meanwhile locks the size and roles in the open window.
+            mine.forEach(wizard::follow);
         }
         // Hidden (another tab, or the panel closed): the board still polls
         // for notifications, but the list and its kill-count lookups wait

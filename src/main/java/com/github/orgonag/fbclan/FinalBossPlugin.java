@@ -60,7 +60,7 @@ import net.runelite.client.util.ImageUtil;
 import net.runelite.http.api.loottracker.LootRecordType;
 
 /**
- * Final Boss clan panel. Membership is checked against the daily roster
+ * Final Boss clan panel. Membership is checked against the clan roster
  * before uploads start. See {@link FinalBossConfig} for sharing settings.
  */
 @PluginDescriptor(

@@ -18,10 +18,13 @@ Once your clan membership is confirmed, Final Boss shares notable drops, persona
 
 **New in this update**
 
-- Boss drops now come straight from the game's own loot message. Kills such as Yama, Hespori, the Maggot King and the Mad Angel are no longer missed because the loot landed somewhere else. Valuable pickpockets count too.
-- The panel signs you in even if your computer's clock is wrong, and reconnects by itself after an outage. Your drops wait for it.
-- Hosts see at login how many players are waiting on their party, and a party action that fails says why.
-- Large screenshots are sent at half size instead of being skipped.
+- Hosting a party is one window instead of three steps. The activity, size, start time, loot rule, requirements, roles and note are all there, with a preview of your card, and **Post party** posts it. The window opens as tall as the form where your screen has the room. Where it doesn't, scroll down for the rest.
+- Changing the activity keeps what you set in that window: the start time, the note, the loot rule, and a party size, minimum KC or run type that still fits.
+- When you host a party, a click in a number box selects the number, so what you type replaces it.
+- The time picker shows each hour both ways, such as "8 PM · 20:00".
+- Once a member is accepted, the form locks the activity, party size and roles while you edit, because those can no longer change.
+- The party list and the announcements stay where you scrolled them when they refresh.
+- The Fractured Archive has its own picture on party cards.
 
 ## Getting started
 
@@ -40,10 +43,15 @@ Post a party or join one from inside RuneLite. Anyone who logs in later sees wha
 
 **Host a party**
 
-1. Open the **LFG** tab and press **Host a party**.
-2. Check the activity and party size. The form remembers your last successful setup for this character, including roles and requirements. Each new post starts with the current world, a fresh time and empty notes.
-3. Leave it on **ASAP**, or choose **Later** and set a start time up to 7 days ahead.
-4. Press **Post now**. For roles, a minimum KC, the loot rule (Split by default, or FFA) or a description, press **Next (details)** first. Your own role starts as **Any** (**Fill** in Chambers): you take whichever seat is left, so applicants can pick freely. In Barbarian Assault, choose your own role, because **Any** uses the one seat that is open to every role.
+1. Open the **LFG** tab and press **Host a party**. Everything is in one window, with a preview of your card at the bottom. On a short screen, scroll down to reach it.
+2. Check the activity and party size. The form remembers your last successful setup for this character, including roles and requirements. Each new post starts with the current world, a fresh time and an empty note.
+3. Leave it on **ASAP**, or choose **Later** and set a start time up to 7 days ahead, in your computer's time zone.
+4. Change what you need: the loot rule (Split by default, or FFA), a minimum KC, the run type, roles or a note. Your own role starts as **Any** (**Fill** in Chambers): you take whichever seat is left, so applicants can pick freely. In Barbarian Assault, choose your own role, because **Any** uses the one seat that is open to every role.
+5. Press **Post party**. If the choices can't make a party, the preview says why.
+
+Changing the activity keeps the start time, the note and a loot rule you picked. A party size you change in this window stays if the new activity allows it, and a minimum KC or run type stays where it still applies. Hard or challenge mode, the invocation and the roles start over. The loot rule, minimum KC and run type that came from your last setup belong to that activity: pick another and the ones you haven't touched go back to Split, any KC and Normal.
+
+To change a post, press **Edit** on your card. Once a member is accepted, the activity, party size and roles are locked. The note, minimum KC, run type, start time and loot rule can still change.
 
 **Join a party**
 

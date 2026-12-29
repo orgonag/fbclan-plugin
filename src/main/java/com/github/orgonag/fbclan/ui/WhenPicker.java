@@ -49,6 +49,7 @@ final class WhenPicker extends JPanel
     private final Instant windowEnd;
     // The edited post's start time, else null.
     private final Instant original;
+    private final Runnable onChange;
     private final Choice<String> choice;
     private final JComboBox<LocalDate> dayBox = new JComboBox<>();
     private final JComboBox<Integer> hourBox = new JComboBox<>();
@@ -56,11 +57,12 @@ final class WhenPicker extends JPanel
     private final JLabel summary = Theme.text("", Theme.SOFT);
     private final JPanel later = Theme.stack(10);
 
-    // `editing` = the post being edited, else null.
-    WhenPicker(Party editing, Limits limits)
+    // `editing` = the post being edited, else null. `onChange` runs after the host picks something.
+    WhenPicker(Party editing, Limits limits, Runnable onChange)
     {
         super(new Stack(10));
         setOpaque(false);
+        this.onChange = onChange;
         windowEnd = (editing == null ? Instant.now() : editing.getCreatedAt()).plus(Party.SCHEDULE_WINDOW);
         original = editing != null && editing.isScheduled() ? editing.getScheduledFor() : null;
 
@@ -72,8 +74,12 @@ final class WhenPicker extends JPanel
             LocalDate d = (LocalDate) v;
             return d.equals(today) ? "Today" : d.equals(today.plusDays(1)) ? "Tomorrow" : DAY.format(d);
         }));
-        hourBox.setRenderer(render(v -> String.format("%02d", v)));
-        minuteBox.setRenderer(render(v -> String.format("%02d", v)));
+        // Both clocks: "8 PM · 20:00".
+        hourBox.setRenderer(render(v -> {
+            int h = (Integer) v;
+            return String.format("%d %s · %02d:00", h % 12 == 0 ? 12 : h % 12, h < 12 ? "AM" : "PM", h);
+        }));
+        minuteBox.setRenderer(render(v -> String.format(":%02d", v)));
 
         // An edited post keeps its own time selectable (even if it has passed
         // or isn't on a 15-minute mark); a new one defaults to the next whole
@@ -88,11 +94,11 @@ final class WhenPicker extends JPanel
         dayBox.setSelectedItem(start.toLocalDate());
         hourBox.setSelectedItem(start.getHour());
         minuteBox.setSelectedItem(original != null ? start.getMinute() : start.getMinute() - start.getMinute() % 15);
-        dayBox.addActionListener(e -> summarize());
-        hourBox.addActionListener(e -> summarize());
-        minuteBox.addActionListener(e -> summarize());
+        dayBox.addActionListener(e -> picked());
+        hourBox.addActionListener(e -> picked());
+        minuteBox.addActionListener(e -> picked());
 
-        choice = new Choice<>(Arrays.asList(ASAP, LATER), s -> s, ASAP, s -> showLater());
+        choice = new Choice<>(Arrays.asList(ASAP, LATER), s -> s, ASAP, s -> picked());
         // A post older than the ASAP lifetime would expire on the next sweep; the server refuses it too.
         boolean tooOld = editing != null && Instant.now().isAfter(editing.getCreatedAt().plus(Party.ASAP_LIFETIME));
         choice.enable(ASAP, !limits.asapTaken && !tooOld,
@@ -127,6 +133,12 @@ final class WhenPicker extends JPanel
         return at;
     }
 
+    private void picked()
+    {
+        showLater();
+        onChange.run();
+    }
+
     private void showLater()
     {
         later.setVisible(LATER.equals(choice.value()));
@@ -136,7 +148,7 @@ final class WhenPicker extends JPanel
     }
 
     // "Sat 5 Oct, 20:00 · in 2d 4h (your time)", or the reason it can't be used.
-    // Also called when the host window redraws, so the countdown never goes stale.
+    // Also called when the party board refreshes, so the countdown doesn't go stale.
     void summarize()
     {
         try

@@ -18,7 +18,7 @@ public enum Activity
     COX("Chambers of Xeric", Category.RAIDS, 1, 100, 20997),
     TOB("Theatre of Blood", Category.RAIDS, 1, 5, 22325),
     TOA("Tombs of Amascut", Category.RAIDS, 1, 8, 27275),
-    FRACTURED_ARCHIVE("The Fractured Archive", Category.RAIDS, 1, 8, 20714),
+    FRACTURED_ARCHIVE("The Fractured Archive", Category.RAIDS, 1, 8, 34646),
 
     // God Wars Dungeon
     KREEARRA("Kree'arra", Category.GOD_WARS, 1, 8, 11828),

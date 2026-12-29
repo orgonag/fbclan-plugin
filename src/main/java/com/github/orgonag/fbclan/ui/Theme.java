@@ -234,7 +234,14 @@ final class Theme
     // Swing's HTML layout under-measures the RuneScape font and clips lines.
     static JTextArea wrap(String s, Color color)
     {
-        JTextArea t = new JTextArea(plain(s));
+        // New text asks to be scrolled to, which would pull the form or list down at every redraw.
+        JTextArea t = new JTextArea(plain(s))
+        {
+            @Override
+            public void scrollRectToVisible(Rectangle r)
+            {
+            }
+        };
         t.setLineWrap(true);
         t.setWrapStyleWord(true);
         t.setEditable(false);

@@ -232,7 +232,7 @@ public class Sidebar extends PluginPanel
                 String name = clan.rsn();
                 status.setText((name == null ? "This character" : name) + " isn't on the verified roster.\n\n"
                     + "This panel is for members of the Final Boss group on Wise Old Man, alts included. "
-                    + "New here, or changed your name? Ask a leader to add this name. The roster updates daily.");
+                    + "New here, or changed your name? Ask a leader to add this name. The roster updates every six hours.");
                 retry.setVisible(true);
                 break;
             case ERROR:
